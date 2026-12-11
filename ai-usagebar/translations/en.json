@@ -1,7 +1,7 @@
 {
   "settings": {
     "account": {
-      "description": "Optional named account label from ai-usagebar. Leave empty for the default account. Ignored when the provider is Automatic.",
+      "description": "Named account from ai-usagebar. Leave empty for the default account. Applies to pinned providers.",
       "label": "Account label"
     },
     "auto_providers": {
@@ -9,11 +9,11 @@
       "label": "Automatic filter"
     },
     "color_by_usage": {
-      "description": "Tints the reading as the quota gets tight. Off keeps the capsule in the bar's own colour.",
+      "description": "Color readings by quota usage. Turn off to use the bar text color.",
       "label": "Color by usage"
     },
     "extras": {
-      "description": "The time left in the window, how far the spend is from the clock, both, or neither.",
+      "description": "Show time until reset, usage pace against elapsed time, both, or neither.",
       "label": "Extra reading",
       "option": {
         "both": "Both",
@@ -23,7 +23,7 @@
       }
     },
     "glyph_position": {
-      "description": "Which side of the reading the icon sits on.",
+      "description": "Place the icon before or after the reading.",
       "label": "Icon position",
       "option": {
         "after": "After",
@@ -39,7 +39,7 @@
       }
     },
     "provider_limit": {
-      "description": "How many providers one capsule shows, busiest first, with a +N for the rest. Only applies when the provider is Automatic.",
+      "description": "Providers per capsule, ordered by severity and usage. +N counts the rest. Applies to Automatic.",
       "label": "Providers in the capsule"
     },
     "quota_window": {
@@ -53,7 +53,7 @@
       }
     },
     "refresh_minutes": {
-      "description": "How often the CLI is asked for fresh usage. Countdowns tick locally between calls.",
+      "description": "How often to refresh usage. Countdowns update locally between refreshes.",
       "label": "Refresh interval (minutes)"
     },
     "show_exhausted_value": {
@@ -61,11 +61,11 @@
       "label": "Show exhausted percentage"
     },
     "show_glyph": {
-      "description": "The provider's icon. Off leaves the reading on its own.",
+      "description": "Show the provider icon beside the reading.",
       "label": "Show icon"
     },
     "show_name": {
-      "description": "Adds the product name next to the percentage, so two capsules do not look alike.",
+      "description": "Show the provider name beside the percentage.",
       "label": "Show provider name"
     },
     "show_priorities": {
@@ -73,7 +73,7 @@
       "label": "Show priorities"
     },
     "show_value": {
-      "description": "The percentage as text. Off leaves the gauge to say it.",
+      "description": "Show the percentage as text.",
       "label": "Show value"
     },
     "style": {
@@ -95,7 +95,7 @@
       }
     },
     "vendor": {
-      "description": "Which plan this capsule tracks. Add the widget twice to watch two.",
+      "description": "Provider to track. Add another widget to track a second provider.",
       "label": "Provider",
       "option": {
         "anthropic": "Claude",
@@ -135,7 +135,7 @@
       }
     },
     "visualization": {
-      "description": "A gauge beside the reading, or nothing.",
+      "description": "Show or hide the quota gauge.",
       "label": "Visualization",
       "option": {
         "gauge": "Quota bar",

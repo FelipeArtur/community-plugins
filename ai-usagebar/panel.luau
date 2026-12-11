@@ -38,10 +38,9 @@ local function displayMode()
 end
 
 local function percentText(metric)
-    local percent = shared.displayPercent(metric, displayMode())
-    if percent == nil then return "—" end
-    local text = shared.percentText(metric, displayMode())
-    if shared.isRemaining(metric, displayMode()) then text = text .. " " .. noctalia.tr("ui.remaining") end
+    local mode = displayMode()
+    local text = shared.percentText(metric, mode)
+    if text ~= "—" and shared.isRemaining(metric, mode) then text = text .. " " .. noctalia.tr("ui.remaining") end
     return text
 end
 
@@ -462,27 +461,24 @@ local function isEmptyCredits(section)
     local lines = type(section.body) == "table" and section.body or {}
     if #lines == 0 then return true end
 
-    local hasPositive = false
     for _, line in ipairs(lines) do
         local text = tostring(line):lower()
         local balanceVal = text:match("balance:%s*(.*)")
         if balanceVal ~= nil then
             local num = tonumber(balanceVal:match("[%d%.]+"))
             if num ~= nil and num > 0 then
-                hasPositive = true
-                break
+                return false
             end
         else
             for numStr in text:gmatch("[%d%.]+") do
                 local n = tonumber(numStr)
                 if n ~= nil and n > 0 then
-                    hasPositive = true
-                    break
+                    return false
                 end
             end
         end
     end
-    return not hasPositive
+    return true
 end
 
 local function otherCard(section, warned)
@@ -804,10 +800,11 @@ local function statusIndicator(entry)
             local fullName = tostring(item.model.displayName or "")
             local modelName = fullName == "Claude & GPT OSS" and "OSS" or fullName:gsub("^Gemini (%d+)", "G%1")
             local severity = tostring(metric.severity or "")
+            local reading = percentText(metric)
             local detail = blocked and noctalia.tr("ui.quota_exhausted")
                 or (severity == "high" or severity == "critical")
                     and noctalia.tr("ui.severity." .. severity)
-                or percentText(metric)
+                or reading
             local left = blocked and shared.fixedCountdown(metric) or ""
             if left ~= "" then detail = detail .. " · " .. noctalia.tr("ui.quota_reset", { time = left }) end
             local content = { ui.glyph({ name = item.model.glyph, size = 9, color = role }) }
@@ -816,12 +813,12 @@ local function statusIndicator(entry)
                     fontWeight = "bold", color = role, maxLines = 1, maxWidth = 48 })
             end
             content[#content + 1] = ui.label({ text = (item.window ~= "" and item.window .. " " or "")
-                .. percentText(metric), fontSize = 9, fontWeight = "bold", color = role, maxLines = 1 })
+                .. reading, fontSize = 9, fontWeight = "bold", color = role, maxLines = 1 })
             pills[#pills + 1] = ui.row({ key = "status-pill-" .. tostring(item.model.model or "provider"), gap = 2, align = "center", paddingH = 4,
                 paddingV = 1, radius = 5, fill = role .. "/0.10",
                 border = role .. "/0.20", borderWidth = 1,
                 tooltip = (fullName ~= "" and fullName .. " " or "")
-                    .. (item.window ~= "" and item.window .. " " or "") .. percentText(metric) .. " · " .. detail }, content)
+                    .. (item.window ~= "" and item.window .. " " or "") .. reading .. " · " .. detail }, content)
         end
         if #notices > 2 then
             pills[#pills + 1] = ui.row({ tooltip = noctalia.tr("ui.more_statuses", { count = #notices - 2 }) }, {
@@ -854,7 +851,6 @@ local function detailPane(entry)
         end
     end
 
-    -- Keep the last healthy plan during an outage.
     local warning = entry ~= nil and providerWarning(entry) or ""
     if warning ~= "" then
         local failureLabel = readFailure(entry) and noctalia.tr("ui.error.failed") or nil
@@ -1061,7 +1057,7 @@ local function setupPane()
         rows[#rows + 1] = ui.label({ text = noctalia.tr("ui.setup_empty"), fontSize = 12, color = "on_surface/0.8" })
     end
     if not expandedFound then expandedDiagnosticKey = nil end
-    if validCatalog and report ~= nil and problems == 0 and not catalogLoading then
+    if validCatalog and report ~= nil and problems == 0 then
         rows[#rows + 1] = ui.label({ text = noctalia.tr("ui.diagnostics_no_problems"), fontSize = 12, color = "on_surface/0.8" })
     end
     local controls = { ui.button({ text = noctalia.tr("ui.refresh"), glyph = "refresh",

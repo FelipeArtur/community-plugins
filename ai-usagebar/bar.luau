@@ -149,18 +149,10 @@ local function shown()
         if not found then scrollTargetId = nil end
     end
 
-    if scrollOffset > 0 and #ready > 1 then
-        local offset = scrollOffset % #ready
-        local rotated = {}
-        for i = 1, #ready do
-            local idx = ((i - 1 + offset) % #ready) + 1
-            rotated[i] = ready[idx]
-        end
-        ready = rotated
-    end
-
     local picked = {}
-    for i = 1, math.min(limit, #ready) do picked[i] = ready[i] end
+    for i = 1, math.min(limit, #ready) do
+        picked[i] = ready[(i - 1 + scrollOffset) % #ready + 1]
+    end
     if #picked == 0 then return {}, 0 end
     if limit == 1 then return picked, 0 end
     return picked, #ready - #picked
@@ -600,7 +592,9 @@ noctalia.state.watch("report", function(value)
 end)
 
 noctalia.state.watch("error", function(value)
-    failure = asFailure(value)
+    local nextFailure = asFailure(value)
+    if nextFailure.code == failure.code and nextFailure.detail == failure.detail then return end
+    failure = nextFailure
     render()
 end)
 

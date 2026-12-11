@@ -101,6 +101,7 @@ local function loadBar(config, report, err)
         rendered = function() return rendered end,
         sorts = function() return sorts end,
         allocations = allocations,
+        publishState = function(key, value) values[key] = value; watchers[key](value) end,
         tooltip = function() return tooltip end,
         publish = function(nextReport)
             values.report = nextReport
@@ -1129,6 +1130,29 @@ do
     for _, config in ipairs({{visualization="none"},{vertical=true}}) do
         local result = loadBar(config, report)
         assert((result.allocations.progress or 0) == 0, "hidden model gauges must not be constructed")
+    end
+end
+do
+    local bar = loadBar({}, {entries={entry("openai", "Codex", 30)}})
+    local before = bar.rendered()
+    bar.publishState("error", {code="", detail=""})
+    assert(bar.rendered() == before, "unchanged errors must not rebuild the bar")
+    bar.publishState("error", {code="failed", detail="offline"})
+    assert(bar.rendered() ~= before, "changed errors must rebuild the bar")
+end
+
+for _, limit in ipairs({1, 2, 4}) do
+    local bar = loadBar({provider_limit=limit}, {entries={
+        entry("a", "A", 90), entry("b", "B", 80), entry("c", "C", 70),
+        entry("d", "D", 60), entry("e", "E", 50),
+    }})
+    for step = 1, 7 do
+        bar.env.onScroll("vertical", 1, true)
+        local first = step % 5 + 1
+        for offset = 0, limit - 1 do
+            local percent = 100 - ((first + offset - 1) % 5 + 1) * 10
+            assert(containsText(bar.rendered(), tostring(percent) .. "%"), "scroll must wrap the visible slice")
+        end
     end
 end
 io.write("ok: account selection, unavailable providers, and a steady capsule\n")

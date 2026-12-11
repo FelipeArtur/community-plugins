@@ -246,7 +246,7 @@ function M.fixedCountdown(section)
 end
 
 function M.resetDescription(section, fixed)
-    local left = fixed and M.fixedCountdown(section) or M.countdown(section)
+    local left = M.countdown(section, fixed)
     if left == "" then return "" end
     local regen = type(section) == "table" and section.regen or nil
     if type(regen) == "string" and noctalia.string.trim(regen) ~= "" then
