@@ -166,6 +166,9 @@
     "diagnostics_retry": "Wait a moment, then refresh usage.",
     "diagnostics_update_cli": "Update ai-usagebar, then refresh usage to retry reading this report.",
     "diagnostics_usage_status": "Usage report unavailable",
+    "pace_even": "on track",
+    "pace_ahead": "{points}pts ahead",
+    "pace_behind": "{points}pts behind",
     "elapsed": "{percent}% of the window elapsed",
     "empty_hint": "Configure a provider in ai-usagebar, then refresh. Diagnostics explains unavailable accounts.",
     "error": {

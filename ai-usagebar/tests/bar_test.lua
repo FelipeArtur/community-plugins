@@ -75,12 +75,18 @@ local function loadBar(config, report, err)
         setTooltip = function(rows) tooltip = rows end,
         isVertical = function() return config.vertical == true end,
     }
-    local sharedEnv = setmetatable({ noctalia = noctalia, os = os }, { __index = _G })
+    local sorts = 0
+    local measuredTable = setmetatable({ sort = function(...)
+        sorts = sorts + 1
+        return table.sort(...)
+    end }, { __index = table })
+    local sharedEnv = setmetatable({ noctalia = noctalia, os = os, table = measuredTable }, { __index = _G })
     local shared = assert(load(read("shared.luau"), "shared", "t", sharedEnv))()
     local env = setmetatable({
         noctalia = noctalia,
         ui = ui,
         barWidget = barWidget,
+        table = measuredTable,
         require = function(path)
             assert(path == "./shared.luau")
             return shared
@@ -91,6 +97,7 @@ local function loadBar(config, report, err)
         env = env,
         values = values,
         rendered = function() return rendered end,
+        sorts = function() return sorts end,
         tooltip = function() return tooltip end,
         publish = function(nextReport)
             values.report = nextReport
@@ -340,7 +347,7 @@ assert(not containsText(bottleneckBar.rendered(), "0%"),
 local bottleneckRows = bottleneckBar.tooltip()
 assert(#bottleneckRows == 3
        and bottleneckRows[1].key == "Codex 5h" and bottleneckRows[1].value == "0% · 2h 00m"
-       and bottleneckRows[2].key == "Codex 7d" and bottleneckRows[2].value == "100% · 6d 20h",
+       and bottleneckRows[2].key == "Codex weekly" and bottleneckRows[2].value == "100% · 6d 20h",
        "the tooltip shows each quota window with its own percentage and reset countdown")
 
 local agyBar = loadBar({
@@ -370,12 +377,12 @@ assert(not containsText(agyBar.rendered(), "0%"), "blocked model should hide its
 assert(containsText(agyBar.rendered(), "6d 20h"), "blocked model should show its long-window unlock time")
 assert(containsGlyph(agyBar.rendered(), "clock", "error"), "exhausted reset should use the alert color")
 local agyTooltip = agyBar.tooltip()
-assert(#agyTooltip == 5, "each dual-window model gets 5h and 7d rows plus the mode row")
-assert(agyTooltip[1].key == "Gemini 5h" and agyTooltip[1].value == "11% · 2h 00m"
-       and agyTooltip[2].key == "Gemini 7d" and agyTooltip[2].value == "24%",
-       "Gemini 5h and 7d quotas and resets are shown on their own rows")
-assert(agyTooltip[3].key == "Claude & GPT OSS 5h" and agyTooltip[3].value == "0% · 1h 00m"
-       and agyTooltip[4].key == "Claude & GPT OSS 7d" and agyTooltip[4].value == "100% · 6d 20h",
+assert(#agyTooltip == 5, "each dual-window model keeps its rows without inventing missing durations")
+assert(agyTooltip[1].key == "Gemini" and agyTooltip[1].value == "11% · 2h 00m"
+       and agyTooltip[2].key == "Gemini" and agyTooltip[2].value == "24%",
+       "Gemini quotas with unknown durations retain their model labels and resets")
+assert(agyTooltip[3].key == "Claude & GPT OSS" and agyTooltip[3].value == "0% · 1h 00m"
+       and agyTooltip[4].key == "Claude & GPT OSS" and agyTooltip[4].value == "100% · 6d 20h",
        "the full model name and both window resets survive without eliding")
 
 local normalAgyBar = loadBar({
@@ -1080,6 +1087,41 @@ do
     local filteredAgy = loadBar({ auto_providers = { "antigravity@t3-1" } }, multiAgyReport)
     assert(containsText(filteredAgy.rendered(), "22%") and not containsText(filteredAgy.rendered(), "85%"),
         "auto_providers should allow selecting a specific antigravity@account")
+end
+
+
+-- Tooltip durations come from the report, never the metric's position.
+do
+local function windowed(seconds, label)
+    return { label = label, percent = 20, window_secs = seconds }
+end
+for _, case in ipairs({
+    { windowed(3600, "Hourly"), "1h" },
+    { windowed(5400, "Quota"), "90m" },
+    { windowed(2419200, "Monthly"), "28d" },
+    { windowed(nil, "Session"), "Session" },
+    { windowed(nil, "Requests"), "Requests" },
+}) do
+    local result = loadBar({}, { entries = { { id = "custom", display_name = "Custom", status = "ready",
+        metrics = { case[1], windowed(604800, "Weekly") } } } })
+    local found = false
+    for _, row in ipairs(result.tooltip()) do
+        if row.key == "Custom " .. case[2] then found = true end
+    end
+    assert(found, "tooltip must retain the actual duration or label: " .. case[2])
+end
+end
+
+-- Unchanged ticks and scrolls reuse ordering; publishing a report invalidates it.
+do
+local report={entries={entry("openai","Codex",50),entry("anthropic","Claude",40)}}
+local bar=loadBar({},report)
+local initial=bar.sorts()
+bar.env.update()
+bar.env.onScroll("vertical",1,true)
+assert(bar.sorts()==initial,"ticks and scrolling must not repeat account sorts")
+bar.publish({entries={entry("openai","Codex",10),entry("anthropic","Claude",90)}})
+assert(bar.sorts()>initial,"new reports must rebuild account ordering")
 end
 
 io.write("ok: account selection, unavailable providers, and a steady capsule\n")

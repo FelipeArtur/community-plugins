@@ -39,10 +39,18 @@ local scrollTargetId = nil
 
 -- ── Report helpers ────────────────────────────────────────────────────────────
 
+local visibleEntries = nil
+local readyCache = nil
+local barEntries = {}
+
 local function entries()
+    if visibleEntries ~= nil then return visibleEntries end
     local all = shared.entries(report)
     if vendor ~= "auto" or autoProviders == nil
-        or (type(autoProviders) == "table" and next(autoProviders) == nil) then return all end
+        or (type(autoProviders) == "table" and next(autoProviders) == nil) then
+        visibleEntries = all
+        return all
+    end
     local filtered = {}
     for _, entry in ipairs(all) do
         if type(autoProviders) == "table" then
@@ -54,12 +62,14 @@ local function entries()
             end
         end
     end
+    visibleEntries = filtered
     return filtered
 end
 
 -- Model pools stay in the panel and tooltip; the bar follows shared family quotas.
 local function barEntry(entry)
     if baseProvider(entry.id) ~= "antigravity" then return entry end
+    if barEntries[entry] ~= nil then return barEntries[entry] end
     local visible = {}
     for key, value in pairs(entry) do visible[key] = value end
     visible.metrics = {}
@@ -68,6 +78,7 @@ local function barEntry(entry)
             visible.metrics[#visible.metrics + 1] = metric
         end
     end
+    barEntries[entry] = visible
     return visible
 end
 
@@ -89,6 +100,7 @@ local function rank(entry)
 end
 
 local function readyEntries()
+    if readyCache ~= nil then return readyCache end
     local ready = {}
     for _, entry in ipairs(entries()) do
         -- A provider whose service is down drops out on the first report that
@@ -98,6 +110,26 @@ local function readyEntries()
             ready[#ready + 1] = entry
         end
     end
+    local primary = type(report) == "table" and report.primary or nil
+    -- The CLI names its primary either as a provider or as one of its accounts,
+    -- so an entry answers to the whole id and to the part before the "@".
+    local function isPrimary(entry)
+        return primary ~= nil
+            and (tostring(entry.id) == primary or baseProvider(entry.id) == primary)
+    end
+    local keys = {}
+    for _, entry in ipairs(ready) do
+        local severity, percent = rank(entry)
+        keys[entry] = { severity = severity, percent = percent, primary = isPrimary(entry), id = tostring(entry.id) }
+    end
+    table.sort(ready, function(a, b)
+        local ka, kb = keys[a], keys[b]
+        if ka.severity ~= kb.severity then return ka.severity > kb.severity end
+        if ka.percent ~= kb.percent then return ka.percent > kb.percent end
+        if ka.primary ~= kb.primary then return ka.primary end
+        return ka.id < kb.id
+    end)
+    readyCache = ready
     return ready
 end
 
@@ -120,23 +152,6 @@ local function shown()
     end
 
     local ready = readyEntries()
-    local primary = type(report) == "table" and report.primary or nil
-    -- The CLI names its primary either as a provider or as one of its accounts,
-    -- so an entry answers to the whole id and to the part before the "@".
-    local function isPrimary(entry)
-        return primary ~= nil
-            and (tostring(entry.id) == primary or baseProvider(entry.id) == primary)
-    end
-    table.sort(ready, function(a, b)
-        local aRank, aPct = rank(a)
-        local bRank, bPct = rank(b)
-        if aRank ~= bRank then return aRank > bRank end
-        if aPct ~= bPct then return aPct > bPct end
-        local aPrimary = isPrimary(a)
-        local bPrimary = isPrimary(b)
-        if aPrimary ~= bPrimary then return aPrimary end
-        return tostring(a.id) < tostring(b.id)
-    end)
 
     if scrollTargetId ~= nil then
         local found = false
@@ -465,11 +480,17 @@ local function chip(entry, flagged, isVert)
 end
 
 local MAX_TOOLTIP_ROWS = 10
-local WINDOW_TAG = { session = "5h", weekly = "7d", monthly = "30d" }
-
-local function windowTitle(title, metric, fallback)
-    local tag = WINDOW_TAG[shared.metricWindow(metric)] or fallback
-    if tag == nil or tag == "" then return title end
+local function windowTitle(title, metric)
+    local seconds = tonumber(metric and metric.window_secs)
+    local tag = tostring(metric and metric.label or "")
+    if seconds ~= nil and seconds > 0 and seconds < math.huge then
+        if seconds % 86400 == 0 then tag = string.format("%.0f", seconds / 86400) .. "d"
+        elseif seconds % 3600 == 0 then tag = string.format("%.0f", seconds / 3600) .. "h"
+        elseif seconds % 60 == 0 then tag = string.format("%.0f", seconds / 60) .. "m"
+        else tag = tostring(seconds) .. "s" end
+    end
+    if tag == "" or tag == title then return title end
+    if tag:sub(1, #title + 1) == title .. " " then return tag end
     return title .. " " .. tag
 end
 
@@ -519,8 +540,8 @@ local function tooltipSummary(picked, hidden)
         local first, second = gaugeMetrics(metrics, selected)
         if #metrics > 0 then hasQuota = true end
         if first ~= nil and second ~= nil then
-            finishReading(windowTitle(title, first, "5h"), formatMetric(first), entry)
-            finishReading(windowTitle(title, second, "7d"), formatMetric(second), entry)
+            finishReading(windowTitle(title, first), formatMetric(first), entry)
+            finishReading(windowTitle(title, second), formatMetric(second), entry)
             return
         end
         local value = formatMetric(first or second)
@@ -620,6 +641,7 @@ end
 noctalia.state.watch("report", function(value)
     if type(value) == "table" then
         report = value
+        visibleEntries, readyCache, barEntries = nil, nil, {}
         failure = NO_FAILURE
         render()
     end

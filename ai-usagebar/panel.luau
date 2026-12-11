@@ -6,6 +6,9 @@ local report = nil
 local polling = false
 local refreshQueued = false
 local showSetup = false
+local isOpen = false
+local hasTimeData = false
+local priorityRows = nil
 local showOverview = true
 local hoveredAccount = nil
 local hoveredTab = nil
@@ -129,8 +132,8 @@ local function windowTiming(section, estimatePace)
         local reset = parseIso(section and section.reset_at)
         if percent ~= nil and percent >= 0 and percent <= 100 and reset ~= nil and reset > os.time() then
             local delta = math.floor(percent + 0.5) - elapsed
-            paceWord = delta > 0 and "ahead" or delta < 0 and "behind" or "even"
-            paceText = delta == 0 and "on track" or tostring(math.abs(delta)) .. "pts " .. paceWord
+            paceWord = math.abs(delta) <= 5 and "even" or delta > 0 and "ahead" or "behind"
+            paceText = noctalia.tr("ui.pace_" .. paceWord, { points = math.abs(delta) })
         end
     end
     local remaining = shared.isRemaining(section, displayMode())
@@ -255,7 +258,8 @@ end
 
 local function priorityDetails(entry, scoped)
     if noctalia.getConfig("show_priorities") ~= true or entry == nil then return nil end
-    local rows = shared.priorities(report)
+    if priorityRows == nil then priorityRows = shared.priorities(report) or false end
+    local rows = priorityRows or nil
     local row = nil
     for _, candidate in ipairs(rows or {}) do
         if candidate.entry.id == entry.id then row = candidate; break end
@@ -748,6 +752,12 @@ local function copySummary(entry)
     if #metricStrs > 0 then
         parts[#parts + 1] = "· " .. table.concat(metricStrs, " · ")
     end
+    if parseIso(entry.fetched_at) ~= nil then
+        parts[#parts + 1] = "· " .. noctalia.tr("ui.updated") .. " " .. entry.fetched_at
+    end
+    if entry.stale == true or failure.code ~= "" or (report and report.stale == true) then
+        parts[#parts + 1] = "· " .. noctalia.tr("ui.stale_hint")
+    end
     local text = table.concat(parts, " ")
     if type(noctalia.copyToClipboard) == "function" then
         noctalia.copyToClipboard(text, "text/plain")
@@ -1156,15 +1166,7 @@ end
 local function overviewMetricNode(metric, label)
     local text = shared.metricText(metric, displayMode())
     local left = shared.countdown(metric)
-    local _, paceWord, elapsed, timePercent = windowTiming(metric)
-    if paceWord == nil and elapsed ~= nil and tonumber(metric and metric.percent) ~= nil then
-        local delta = (tonumber(metric.percent) or 0) - elapsed
-        if math.abs(delta) <= 5 then
-            paceWord = "even"
-        else
-            paceWord = delta > 0 and "ahead" or "behind"
-        end
-    end
+    local _, paceWord, _, timePercent = windowTiming(metric, true)
     local reading = { ui.label({ text = label, fontSize = 11, color = "on_surface/0.8", maxLines = 1,
         maxWidth = 185, flexGrow = 1 }) }
     if left ~= "" then
@@ -1234,9 +1236,10 @@ local function overviewCard(entry)
             maxLines = 1, maxWidth = 300, flexGrow = 1 }),
     }) }
     local isAntigravity = shared.baseProvider(entry.id) == "antigravity"
-    local count = 0
+    local count, familyOverhead = 0, 0
     if isAntigravity then
         local order, byName = antigravityOverviewGroups(entry)
+        familyOverhead = #order * 28
         for _, family in ipairs(order) do
             body[#body + 1] = ui.box({ height = 1, fill = "outline_variant/0.14" })
             if family ~= "" then
@@ -1291,7 +1294,9 @@ local function overviewCard(entry)
             if state ~= "true" and hoveredAccount ~= entry.id then return end
             if hoveredAccount ~= nextHover then hoveredAccount = nextHover; render() end
         end,
-        onClick = function() openAccount(entry) end }, body)
+        onClick = function() openAccount(entry) end }, body),
+        70 + familyOverhead + math.min(count, isAntigravity and math.huge or 3) * 34
+            + (not isAntigravity and count > 3 and 16 or 0)
 end
 
 -- Reserve native frame/padding space inside the manifest's 640px maximum.
@@ -1311,19 +1316,9 @@ local function renderOverview(candidates)
     local cards, height = {}, 148
     for index = first, last do
         local entry = candidates[index]
-        cards[#cards + 1] = overviewCard(entry)
-        local isAntigravity = shared.baseProvider(entry.id) == "antigravity"
-        local maxWindows = isAntigravity and math.huge or 3
-        local windows = 0
-        for _, metric in ipairs(type(entry.metrics) == "table" and entry.metrics or {}) do
-            if type(metric) == "table" and (isAntigravity or metric.model_pool ~= true) then windows = windows + 1 end
-        end
-        local familyOverhead = 0
-        if isAntigravity then
-            local groups = antigravityOverviewGroups(entry)
-            familyOverhead = #groups * 28
-        end
-        height = height + 70 + familyOverhead + math.min(windows, maxWindows) * 34 + (windows > maxWindows and 16 or 0)
+        local card, cardHeight = overviewCard(entry)
+        cards[#cards + 1] = card
+        height = height + cardHeight
     end
     if #cards == 0 then
         cards[#cards + 1] = ui.label({ text = noctalia.tr("ui.no_usage"), fontSize = 12, color = "on_surface/0.8" })
@@ -1410,6 +1405,9 @@ local function detailHeight(entry)
 end
 
 function render()
+    panel.setWantsSecondTicks(isOpen and not showSetup and hasTimeData)
+    if not isOpen then return end
+    priorityRows = nil
     if showSetup then
         panel.render(ui.column({ key = "diagnostics", gap = 8, padding = 10, flexGrow = 1, align = "stretch" }, {
             ui.row({ gap = 8, align = "center" }, {
@@ -1601,8 +1599,16 @@ end
 -- provider on screen instead of every id the panel has seen since it opened.
 local function rememberPlans()
     local seen = {}
+    hasTimeData = false
+    local function timed(value)
+        if type(value) ~= "table" then return end
+        if parseIso(value.fetched_at) ~= nil or parseIso(value.reset_at) ~= nil then hasTimeData = true end
+    end
     for _, entry in ipairs(entries()) do
         if type(entry) == "table" then
+            timed(entry)
+            for _, metric in ipairs(type(entry.metrics) == "table" and entry.metrics or {}) do timed(metric) end
+            for _, section in ipairs(type(entry.sections) == "table" and entry.sections or {}) do timed(section) end
             local id = tostring(entry.id or "")
             -- A provider that is down is serving what it cached, so the plan to
             -- keep is the one it last reported for real.
@@ -1612,6 +1618,9 @@ local function rememberPlans()
                 seen[id] = tostring(entry.plan or "")
             end
         end
+    end
+    for _, row in ipairs(type(report) == "table" and type(report.ranking) == "table" and report.ranking or {}) do
+        timed(row)
     end
     lastPlan = seen
 end
@@ -1657,6 +1666,7 @@ noctalia.state.watch("catalog_error", function(value)
 end)
 
 function onOpen(context)
+    isOpen = true
     hoveredAccount, overviewSelection, hoveredTab = nil, nil, nil
     expandedDiagnosticKey = nil
     showSetup = context == "setup"
@@ -1682,13 +1692,12 @@ function onOpen(context)
     polling = noctalia.state.get("polling") == true
     refreshQueued = noctalia.state.get("refresh_queued") == true
     -- Countdowns tick locally; the CLI is only woken by the poller's interval.
-    panel.setWantsSecondTicks(true)
     render()
 end
 
 -- Panel second tick, for the countdowns.
 function update()
-    render()
+    if isOpen and not showSetup and hasTimeData then render() end
 end
 
 function onConfigChanged()
@@ -1696,6 +1705,7 @@ function onConfigChanged()
 end
 
 function onClose()
+    isOpen = false
     hoveredAccount, overviewSelection, hoveredTab = nil, nil, nil
     noctalia.state.set("bar_detail", nil)
     noctalia.state.set("bar_model", nil)

@@ -166,7 +166,9 @@ between providers.
 
 Opening the panel requests fresh data. The header keeps refresh and close within
 reach, alongside diagnostics and settings. The account footer offers Copy summary
-and the provider dashboard. Both Antigravity model groups share the same service link. Click outside, click the widget again or press Escape to close
+and the provider dashboard. Copied summaries retain the reading timestamp when
+available and identify stale data or a failed refresh. Both Antigravity model
+groups share the same service link. Click outside, click the widget again or press Escape to close
 the panel. Press R to refresh usage, or both usage and the catalog while Diagnostics is open.
 Arrow keys select accounts outside Diagnostics. In the overview they reveal the
 selected card; Enter opens its detail. Press O to return to All accounts.

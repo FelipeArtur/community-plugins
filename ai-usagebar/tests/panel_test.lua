@@ -40,6 +40,9 @@ local function loadPanel(entry, failure, config)
             if key == "ui.regenerates_in" and args then return "Regenerates " .. args.amount .. " in " .. args.time end
             if key == "ui.regenerates_at" and args then return "Regenerates " .. args.amount .. " at " .. args.time end
             if (key == "ui.priority_unused" or key == "ui.priority_remaining") and args then return key .. ": " .. args.percent end
+            if key == "ui.pace_even" then return "on track" end
+            if key == "ui.pace_ahead" and args then return args.points .. "pts ahead" end
+            if key == "ui.pace_behind" and args then return args.points .. "pts behind" end
             if key == "ui.session" then return "Session" end
             if key == "ui.weekly" then return "Weekly" end
             if key == "ui.quota_reset" and args then return key .. ": " .. args.time end
@@ -71,12 +74,18 @@ local function loadPanel(entry, failure, config)
         end,
     })
     local drawn = nil
+    local renders, ticks, priorityCalls = 0, false, 0
     local panel = {
-        render = function(tree) drawn = tree end,
-        setWantsSecondTicks = function() end,
+        render = function(tree) drawn = tree; renders = renders + 1 end,
+        setWantsSecondTicks = function(value) ticks = value end,
     }
     local sharedEnv = setmetatable({ noctalia = noctalia, os = os }, { __index = _G })
     local shared = assert(load(read("shared.luau"), "shared", "t", sharedEnv))()
+    local originalPriorities = shared.priorities
+    shared.priorities = function(...)
+        priorityCalls = priorityCalls + 1
+        return originalPriorities(...)
+    end
     local env = setmetatable({
         noctalia = noctalia,
         ui = ui,
@@ -98,6 +107,9 @@ local function loadPanel(entry, failure, config)
     end
     return drawn, publish, env, opened, copied, notifications, {
         tree = function() return drawn end, values = values,
+        renders = function() return renders end,
+        ticks = function() return ticks end,
+        priorityCalls = function() return priorityCalls end,
         publishState = function(key, value) values[key] = value; watchers[key](value) end,
     }
 end
@@ -1993,6 +2005,71 @@ assert(identityRow and has(labels(identityRow), "Antigravity") and not has(label
     "identity row must show the provider and plan without the account label")
 assert(detailTree.props.height >= 320 and detailTree.props.height <= 345,
     "detail height must fit two windowed metrics without dead space or clipping")
+end
+
+
+-- Copied cached data retains its timestamp and stale state outside the panel.
+do
+for _, failed in ipairs({false, true}) do
+    local entry = { id="openai", display_name="Codex", status="ready", stale=not failed,
+        fetched_at="2020-01-01T00:00:00Z", metrics={{label="Session",percent=42}}, sections={} }
+    local tree,_,_,_,copies = loadPanel(entry, failed and {code="timed_out",detail=""} or nil)
+    for _,button in ipairs(collect(tree,"button")) do
+        if button.props.tooltip=="ui.copy_summary" then button.props.onClick() end
+    end
+    assert(copies[1].text:find("2020-01-01T00:00:00Z",1,true), "copied quota must carry its reading timestamp")
+    assert(copies[1].text:find("ui.stale_hint",1,true), "copied quota must identify stale and failed reads")
+end
+end
+
+-- Both surfaces use the same five-point tolerance for locally estimated pace.
+do
+for _,case in ipairs({{52,"check","on track"},{60,"trending-up","10pts ahead"},{40,"trending-down","10pts behind"}}) do
+    local metric={type="metric",label="Gemini",percent=case[1],window_secs=18000,
+        reset_at="2026-10-16T18:30:00Z",detail="50% elapsed"}
+    local _,_,runtime,_,_,_,host=loadPanel({entries={
+        {id="antigravity",display_name="Antigravity",status="ready",metrics={metric},sections={metric}},
+        {id="openai",display_name="Codex",status="ready",metrics={},sections={}},
+    }})
+    runtime.onOpen("overview")
+    local icon=false
+    for _,node in ipairs(collect(host.tree(),"glyph")) do if node.props.name==case[2] then icon=true end end
+    assert(icon,"overview must use the shared pace tolerance")
+    runtime.onOpen("antigravity")
+    assert(has(labels(host.tree()),case[3]),"detail must agree with overview pace")
+end
+end
+
+-- Static diagnostics, empty data and closed panels need no second-tick rendering.
+do
+local _,_,runtime,_,_,_,host=loadPanel(timedEntry(""))
+assert(not host.ticks(),"readings without timestamps must not request second ticks")
+local entry=timedEntry(""); entry.fetched_at="2026-10-16T15:59:00Z"
+host.publishState("report",{entries={entry}})
+assert(host.ticks(),"dated readings must keep their age up to date")
+runtime.onOpen("setup")
+local count=host.renders()
+assert(not host.ticks(),"diagnostics must disable second ticks")
+runtime.update()
+assert(host.renders()==count,"diagnostics must not rebuild on a tick")
+runtime.onOpen("openai")
+assert(host.ticks(),"returning to dated usage must restore ticks")
+runtime.onClose()
+count=host.renders()
+host.publishState("polling",true)
+assert(not host.ticks() and host.renders()==count,"closed panels must not rebuild or restart ticks")
+end
+
+-- One priority projection serves every model card in a render.
+do
+local sectionA={type="metric",label="Gemini",percent=20}
+local sectionB={type="metric",label="Claude & GPT OSS",percent=30}
+local _,_,runtime,_,_,_,host=loadPanel({id="antigravity",display_name="Antigravity",status="ready",
+    metrics={sectionA,sectionB},sections={{type="text",label="Session",value=""},sectionA,sectionB}},nil,
+    {show_priorities=true})
+local before=host.priorityCalls()
+runtime.onOpen("antigravity")
+assert(host.priorityCalls()-before==1,"multiple model cards must project priorities only once per render")
 end
 
 io.write("ok: panel degrades safely, sorts usage, and removes unavailable providers\n")
