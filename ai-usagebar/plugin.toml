@@ -1,6 +1,6 @@
 id = "felipeartur/ai-usagebar"
 name = "AI Usage"
-version = "2.16.6"
+version = "2.17.0"
 plugin_api = 43
 author = "felipeartur"
 license = "MIT"

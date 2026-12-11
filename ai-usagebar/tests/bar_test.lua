@@ -444,7 +444,7 @@ assert(containsText(countdownBar.rendered(), "0h 54m"), "capsule should retain h
 assert(containsText(countdownBar.rendered(), "23h 05m"), "capsule should show hours and minutes below 24 hours when near limit")
 local function separatorCount(node, width, height)
     local count = node.kind == "box" and node.props.width == width and node.props.height == height
-        and node.props.fill == "on_surface_variant" and node.props.opacity == 0.3 and 1 or 0
+        and node.props.fill == "on_surface_variant" and node.props.opacity == 0.18 and 1 or 0
     for _, child in ipairs(node.children or {}) do count = count + separatorCount(child, width, height) end
     return count
 end
@@ -725,10 +725,10 @@ local dualBarTest = loadBar({ vendor = "openai", visualization = "gauge" }, {
 })
 local progressBars = findAllNodes(dualBarTest.rendered(), function(n) return n.kind == "progress" end)
 assert(#progressBars == 2, "dual metric provider should render 2 progress bars")
-assert(progressBars[1].props.height == 6 and progressBars[1].props.progress == 0.10,
-       "top bar must be the 5h limit with height 6")
-assert(progressBars[2].props.height == 3 and progressBars[2].props.progress == 0.95,
-       "bottom bar must be the weekly limit with height 3")
+assert(progressBars[1].props.height == 4 and progressBars[1].props.progress == 0.10,
+       "top bar must be the 5h limit with height 4")
+assert(progressBars[2].props.height == 2 and progressBars[2].props.progress == 0.95,
+       "bottom bar must be the weekly limit with height 2")
 
 local agyDualBar = loadBar({ vendor = "antigravity", visualization = "gauge" }, {
     entries = {
@@ -747,10 +747,10 @@ local agyDualBar = loadBar({ vendor = "antigravity", visualization = "gauge" }, 
 })
 local agyBars = findAllNodes(agyDualBar.rendered(), function(n) return n.kind == "progress" end)
 assert(#agyBars == 4, "antigravity with 2 models should render 4 progress bars (2 per model)")
-assert(agyBars[1].props.height == 6 and agyBars[1].props.progress == 0.15, "Gemini top bar is 5h")
-assert(agyBars[2].props.height == 3 and agyBars[2].props.progress == 0.80, "Gemini bottom bar is weekly")
-assert(agyBars[3].props.height == 6 and agyBars[3].props.progress == 0.40, "Claude top bar is 5h")
-assert(agyBars[4].props.height == 3 and agyBars[4].props.progress == 1.0, "Claude bottom bar is weekly")
+assert(agyBars[1].props.height == 4 and agyBars[1].props.progress == 0.15, "Gemini top bar is 5h")
+assert(agyBars[2].props.height == 2 and agyBars[2].props.progress == 0.80, "Gemini bottom bar is weekly")
+assert(agyBars[3].props.height == 4 and agyBars[3].props.progress == 0.40, "Claude top bar is 5h")
+assert(agyBars[4].props.height == 2 and agyBars[4].props.progress == 1.0, "Claude bottom bar is weekly")
 
 -- A balance-only provider has no percentage to draw: the capsule prints its
 -- balance where a quota vendor prints a percentage, and keeps its identity mark.

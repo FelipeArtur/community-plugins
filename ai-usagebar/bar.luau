@@ -213,9 +213,9 @@ local function quotaGauges(shortMetric, weeklyMetric, width)
             progress = ratio(topProgress),
             fill = topFill,
             track = "on_surface/0.14",
-            radius = 3,
+            radius = 2,
             width = width,
-            height = 6,
+            height = 4,
         }),
     }
 
@@ -224,9 +224,9 @@ local function quotaGauges(shortMetric, weeklyMetric, width)
             progress = ratio(weeklyPercent),
             fill = weeklyFill,
             track = "on_surface/0.10",
-            radius = 2,
+            radius = 1,
             width = width,
-            height = 3,
+            height = 2,
         })
     end
 
@@ -288,8 +288,8 @@ end
 
 local function separator(isVertical)
     return isVertical
-        and ui.box({ width = 12, height = 1, fill = "on_surface_variant", opacity = 0.3 })
-        or ui.box({ width = 1, height = 14, fill = "on_surface_variant", opacity = 0.3 })
+        and ui.box({ width = 12, height = 1, fill = "on_surface_variant", opacity = 0.18 })
+        or ui.box({ width = 1, height = 14, fill = "on_surface_variant", opacity = 0.18 })
 end
 
 local function openDetail(id, model)

@@ -13,8 +13,8 @@ local providerWarning, unavailable, readFailure = shared.warning, shared.unavail
 local saysError, transportError = shared.saysError, shared.transportError
 local NO_FAILURE, asFailure = shared.NO_FAILURE, shared.asFailure
 
-local CARD = { gap = 3, padding = 10, radius = 9, fill = "surface_container",
-               border = "outline_variant/0.45", borderWidth = 1 }
+local CARD = { gap = 5, padding = 10, radius = 10, fill = "surface_container",
+               border = "outline_variant/0.16", borderWidth = 1 }
 
 local MAX_VISIBLE_TABS = 10
 
@@ -145,15 +145,15 @@ local function metricRows(section, title, estimatePace)
         rightMeta[#rightMeta + 1] = ui.label({ text = word, fontSize = 10,
             color = isCritical(section) and "error" or severityRole(section, "secondary") })
     end
-    rightMeta[#rightMeta + 1] = ui.label({ text = percentText(section), fontSize = 12,
-        fontWeight = "bold", color = tint, textAlign = "center" })
+    rightMeta[#rightMeta + 1] = ui.label({ text = percentText(section), fontSize = 16,
+        fontWeight = "semibold", color = tint, textAlign = "right" })
 
     local topRow = ui.row({ gap = 8, align = "center" }, {
         ui.column({ tooltip = timeTooltip }, {
             ui.label({
                 text = displayTitle,
-                fontSize = 12,
-                fontWeight = "semibold",
+                fontSize = 11,
+                fontWeight = "medium",
                 color = "on_surface",
                 maxLines = 1,
             }),
@@ -165,8 +165,8 @@ local function metricRows(section, title, estimatePace)
     local progressBar = percent ~= nil and ui.progress({
         progress = ratio(percent),
         fill = fill,
-        track = "on_surface/0.10",
-        radius = 2,
+        track = "on_surface/0.08",
+        radius = 3,
         height = 5,
     })
 
@@ -196,7 +196,7 @@ local function metricRows(section, title, estimatePace)
     if progressBar then body[#body + 1] = progressBar end
     if progressBar and timePercent ~= nil then
         body[#body + 1] = ui.progress({ progress = ratio(timePercent), height = 2,
-            radius = 1, fill = "on_surface_variant/0.45", track = "on_surface/0.06" })
+            radius = 1, fill = "on_surface_variant/0.32", track = "on_surface/0.04" })
     end
 
     if showValue then
@@ -285,13 +285,13 @@ local function quotaCard(name, readings, priority, highlighted, estimatePace)
     if titled then
         body[#body + 1] = ui.row({ gap = 6, align = "center" }, {
             ui.glyph({ name = modelGlyph(name), size = 13, color = "on_surface/0.8" }),
-            ui.label({ text = modelDisplayName(name), fontSize = 12, fontWeight = "bold",
+            ui.label({ text = modelDisplayName(name), fontSize = 12, fontWeight = "semibold",
                        color = "on_surface", maxLines = 1 }),
         })
     end
     for index, reading in ipairs(readings) do
         if index > 1 then
-            body[#body + 1] = ui.box({ height = 1, fill = "outline_variant/0.14" })
+            body[#body + 1] = ui.box({ height = 1, fill = "outline_variant/0.10" })
         end
         for _, node in ipairs(metricRows(reading.section, reading.title, estimatePace)) do
             body[#body + 1] = node
@@ -610,8 +610,8 @@ local function accountTab(entry, selected, compact, sizing)
         paddingV = 4,
         radius = 8,
         flexGrow = 1,
-        fill = hovered and "hover" or selected and "primary/0.14" or "surface_container/0.22",
-        border = hovered and "hover" or selected and "primary/0.45" or "outline_variant/0.08",
+        fill = hovered and "hover" or selected and "primary/0.12" or "surface_container/0.00",
+        border = hovered and "hover" or selected and "primary/0.24" or "outline_variant/0.00",
         borderWidth = 1,
         onHover = function(state)
             local nextHover = state == "true" and tabKey or nil
@@ -923,7 +923,7 @@ local function diagnosticsButton(iconOnly)
         text = not iconOnly and noctalia.tr(showDiagnostics and "ui.back_to_usage" or "ui.provider_setup") or nil,
         tooltip = iconOnly and noctalia.tr("ui.provider_setup") or nil,
         glyph = showDiagnostics and "arrow-left" or "stethoscope",
-        variant = iconOnly and "outline" or "ghost", controlSize = "sm",
+        variant = "ghost", controlSize = "sm",
         onClick = function()
             showDiagnostics = not showDiagnostics
             if showDiagnostics then
@@ -985,8 +985,7 @@ local function diagnosticsPane()
                     color = "on_surface/0.8", maxLines = 0 })
             end
         end
-        return ui.column({ gap = 4, padding = 8, radius = 8,
-            fill = "error/0.06", border = "error/0.12", borderWidth = 1 }, children)
+        return ui.column(cardStyle(6, "error/0.04", "error/0.16"), children)
     end
     local rows = {}
     local problems, disabledProviders = 0, {}
@@ -1080,7 +1079,7 @@ end
 local function refreshButton()
     return ui.button({
         glyph = polling and "loader-2" or refreshQueued and "clock" or "refresh",
-        variant = "outline", controlSize = "sm",
+        variant = "ghost", controlSize = "sm",
         tooltip = noctalia.tr(polling and "ui.refreshing"
             or refreshQueued and "ui.refresh_queued" or "ui.refresh"),
         enabled = not polling, onClick = requestRefresh,
@@ -1088,7 +1087,7 @@ local function refreshButton()
 end
 
 local function closeButton()
-    return ui.button({ glyph = "x", variant = "outline", controlSize = "sm",
+    return ui.button({ glyph = "x", variant = "ghost", controlSize = "sm",
         tooltip = noctalia.tr("ui.close"),
         onClick = function() panel.close() end })
 end
@@ -1100,9 +1099,8 @@ local function overviewMetricNode(metric, label)
     local reading = { ui.label({ text = label, fontSize = 11, color = "on_surface/0.8", maxLines = 1,
         maxWidth = 185, flexGrow = 1 }) }
     if left ~= "" then
-        reading[#reading + 1] = ui.row({ gap = 3, align = "center", paddingH = 5, paddingV = 1,
-            radius = 4, fill = "on_surface/0.07", border = "outline_variant/0.12", borderWidth = 1 }, {
-            ui.glyph({ name = "refresh", size = 9, color = "on_surface/0.8" }),
+        reading[#reading + 1] = ui.row({ gap = 3, align = "center" }, {
+            ui.glyph({ name = "clock", size = 10, color = "on_surface_variant" }),
             ui.label({ text = left, fontSize = 10, color = "on_surface/0.8", maxLines = 1 }),
         })
     end
@@ -1113,8 +1111,8 @@ local function overviewMetricNode(metric, label)
             or "check"
         reading[#reading + 1] = ui.glyph({ name = paceIcon, size = 11, color = paceColor })
     end
-    reading[#reading + 1] = ui.label({ text = text, fontSize = 12, fontWeight = "bold",
-        color = severityRole(metric, "on_surface") })
+    reading[#reading + 1] = ui.label({ text = text, fontSize = 14, fontWeight = "semibold",
+        minWidth = 42, textAlign = "right", color = severityRole(metric, "on_surface") })
     local children = { ui.row({ gap = 5, align = "center" }, reading) }
     local percent = shared.displayPercent(metric, displayMode())
     if percent ~= nil then
@@ -1122,10 +1120,10 @@ local function overviewMetricNode(metric, label)
             fill = severityRole(metric, "primary"), track = "on_surface/0.10" })
         if timePercent ~= nil then
             children[#children + 1] = ui.progress({ progress = ratio(timePercent), height = 2, radius = 1,
-                fill = "on_surface_variant/0.45", track = "on_surface/0.06" })
+                fill = "on_surface_variant/0.32", track = "on_surface/0.04" })
         end
     end
-    return ui.column({ gap = 2, align = "stretch" }, children)
+    return ui.column({ gap = 3, align = "stretch" }, children)
 end
 
 local function antigravityOverviewGroups(entry)
@@ -1161,7 +1159,7 @@ local function overviewCard(entry)
     local name = tostring(entry.display_name or entry.name or entry.id or "")
     local old = entry.stale == true or failure.code ~= ""
     local body = { ui.row({ gap = 8, align = "center" }, {
-        ui.glyph({ name = providerGlyph(entry.id, entry.brand), size = 18, color = "primary" }),
+        ui.glyph({ name = providerGlyph(entry.id, entry.brand), size = 16, color = "on_surface" }),
         ui.label({ text = name, fontSize = 12, fontWeight = "semibold", color = "on_surface",
             maxLines = 1, maxWidth = 300, flexGrow = 1 }),
     }) }
@@ -1169,9 +1167,9 @@ local function overviewCard(entry)
     local count, familyOverhead = 0, 0
     if isAntigravity then
         local order, byName = antigravityOverviewGroups(entry)
-        familyOverhead = #order * 28
+        familyOverhead = #order * 24
         for _, family in ipairs(order) do
-            body[#body + 1] = ui.box({ height = 1, fill = "outline_variant/0.14" })
+            body[#body + 1] = ui.box({ height = 1, fill = "outline_variant/0.10" })
             if family ~= "" then
                 body[#body + 1] = ui.row({ gap = 6, align = "center" }, {
                     ui.glyph({ name = modelGlyph(family), size = 13, color = "on_surface/0.8" }),
@@ -1215,17 +1213,17 @@ local function overviewCard(entry)
                 color = "on_surface/0.8", maxLines = 2 }) or nil,
         })
     end
-    return ui.column({ key = "overview-" .. tostring(entry.id), gap = 4, padding = 9, radius = 9,
+    return ui.column({ key = "overview-" .. tostring(entry.id), gap = 6, padding = CARD.padding, radius = CARD.radius,
         fill = "surface_container", borderWidth = 1,
-        border = (hoveredAccount == entry.id or overviewSelection == entry.id)
-            and "hover" or "outline_variant/0.45",
+        border = hoveredAccount == entry.id and "hover"
+            or overviewSelection == entry.id and "primary/0.40" or CARD.border,
         onHover = function(state)
             local nextHover = state == "true" and entry.id or nil
             if state ~= "true" and hoveredAccount ~= entry.id then return end
             if hoveredAccount ~= nextHover then hoveredAccount = nextHover; render() end
         end,
         onClick = function() openAccount(entry) end }, body),
-        70 + familyOverhead + math.min(count, isAntigravity and math.huge or 3) * 34
+        50 + familyOverhead + math.min(count, isAntigravity and math.huge or 3) * 36
             + (not isAntigravity and count > 3 and 16 or 0)
 end
 
@@ -1240,7 +1238,7 @@ local function renderOverview(candidates)
     end
     local first = math.floor((selectedIndex - 1) / 4) * 4 + 1
     local last = math.min(#candidates, first + 3)
-    local cards, height = {}, 148
+    local cards, height = {}, 120
     for index = first, last do
         local entry = candidates[index]
         local card, cardHeight = overviewCard(entry)
@@ -1275,15 +1273,18 @@ local function renderOverview(candidates)
             ui.spacer({ flexGrow = 1 }),
             ui.row({ gap = 4, align = "center" }, {
                 refreshButton(), diagnosticsButton(true),
-                ui.button({ glyph = "settings", variant = "outline", controlSize = "sm",
+                ui.button({ glyph = "settings", variant = "ghost", controlSize = "sm",
                     tooltip = noctalia.tr("ui.settings"), onClick = function() noctalia.openSettings() end }),
                 closeButton(),
             }),
         }),
         ui.row({ gap = 8, paddingV = 4, align = "center" }, {
-            ui.label({ text = noctalia.tr("ui.overview"), fontSize = 12, fontWeight = "semibold", color = "on_surface" }),
+            ui.label({ text = noctalia.tr("ui.overview"), fontSize = 11, fontWeight = "medium", color = "on_surface_variant" }),
+            ui.spacer({ flexGrow = 1 }),
+            ui.label({ text = noctalia.tr("ui.account_count", { count = #candidates }), fontSize = 10,
+                color = "on_surface_variant", maxLines = 1 }),
         }),
-        ui.scroll({ key = "overview-scroll", gap = 6, align = "stretch", flexGrow = 1,
+        ui.scroll({ key = "overview-scroll", gap = 8, align = "stretch", flexGrow = 1,
             revealKey = "overview-" .. tostring(noctalia.state.get("selected") or "") }, cards),
         ui.row({ gap = 4, align = "center" }, footer),
     }))
@@ -1306,7 +1307,12 @@ local function detailHeight(entry)
     for _, section in ipairs(sections) do
         if type(section) == "table" then
             if section.type == "metric" then
-                height = height + 52
+                local paceText = windowTiming(section, isAntigravity)
+                local hasTiming = shared.resetDescription(section) ~= "" or paceText ~= ""
+                height = height + (hasTiming and 58 or 36)
+                local value = tostring(section.value or "")
+                if value ~= "" and not value:match("^%d+%.?%d*%%$") then height = height + 18 end
+                if usageDetailText(section.detail) ~= "" then height = height + 14 end
                 local label = tostring(section.label or "")
                 local group = (isAntigravity and windowed and isGeminiPool(section, label)) and "Gemini"
                     or (windowed and label or "")
@@ -1326,7 +1332,7 @@ local function detailHeight(entry)
             end
         end
     end
-    height = height + groups * 34
+    height = height + groups * 28
     return math.max(220, math.min(MAX_VIEWPORT_HEIGHT, height))
 end
 
@@ -1335,7 +1341,7 @@ function render()
     if not isOpen then return end
     priorityRowsCache = nil
     if showDiagnostics then
-        panel.render(ui.column({ key = "diagnostics", gap = 8, padding = 10, flexGrow = 1, align = "stretch" }, {
+        panel.render(ui.column({ key = "diagnostics", gap = 10, padding = 12, flexGrow = 1, align = "stretch" }, {
             ui.row({ gap = 8, align = "center" }, {
                 ui.label({ text = noctalia.tr("ui.provider_setup"), fontSize = 14,
                     fontWeight = "bold", color = "on_surface" }),
@@ -1382,8 +1388,8 @@ function render()
         tabs[#tabs + 1] = ui.row({ key = "overview-tab", gap = compactTabs and sizing.gap or 6, align = "center", justify = "center",
             paddingH = compactTabs and sizing.paddingH or 10, minHeight = compactTabs and sizing.minHeight or 30,
             paddingV = 4, radius = 8, flexGrow = 1,
-            fill = hoveredTab == "overview-tab" and "hover" or "surface_container/0.22",
-            border = hoveredTab == "overview-tab" and "hover" or "outline_variant/0.08", borderWidth = 1,
+            fill = hoveredTab == "overview-tab" and "hover" or "surface_container/0.00",
+            border = hoveredTab == "overview-tab" and "hover" or "outline_variant/0.00", borderWidth = 1,
             onHover = function(state)
                 local nextHover = state == "true" and "overview-tab" or nil
                 if state ~= "true" and hoveredTab ~= "overview-tab" then return end
@@ -1452,7 +1458,7 @@ function render()
     headerActions[#headerActions + 1] = diagnosticsButton(true)
     headerActions[#headerActions + 1] = ui.button({
         glyph = "settings",
-        variant = "outline", controlSize = "sm",
+        variant = "ghost", controlSize = "sm",
         tooltip = noctalia.tr("ui.settings"),
         onClick = function() noctalia.openSettings() end,
     })
@@ -1468,8 +1474,8 @@ function render()
     }
 
     if #tabs > 0 then
-        topChildren[#topChildren + 1] = ui.row({ key = "tabs-dock", gap = compactTabs and sizing.gap or 6, paddingV = 4,
-            align = "center", justify = "center" }, tabs)
+        topChildren[#topChildren + 1] = ui.row({ key = "tabs-dock", gap = compactTabs and sizing.gap or 4, padding = 3, radius = 10,
+            fill = "surface_container/0.50", align = "center", justify = "center" }, tabs)
     end
 
     if compactTabs and entry ~= nil then
@@ -1504,7 +1510,7 @@ function render()
 
     -- Use different root keys because native controls retain layout properties.
     panel.render(ui.column({ key = "usage", height = detailHeight(entry), gap = 6, paddingH = 10, paddingV = 8, flexGrow = 1, align = "stretch" }, {
-        ui.column({ gap = 10, paddingH = 4 }, topChildren),
+        ui.column({ gap = 6, paddingH = 2 }, topChildren),
         ui.separator({ orientation = "horizontal", color = "outline_variant", opacity = 0.15 }),
         entry ~= nil and detailPane(entry) or ui.column({ gap = 10, padding = 12,
             flexGrow = 1, align = "center", justify = "center" }, {

@@ -202,7 +202,7 @@ local menuTree = loadPanel(timedEntry(""))
 local foundSettings, foundCopy = false, false
 for _, button in ipairs(collect(menuTree, "button")) do
     assert(button.props.tooltip ~= "ui.more_actions", "the more-actions control is removed")
-    if button.props.tooltip == "ui.settings" then foundSettings = button.props.variant == "outline" end
+    if button.props.tooltip == "ui.settings" then foundSettings = button.props.variant == "ghost" end
     if button.props.tooltip == "ui.copy_summary" then foundCopy = button.props.variant == "ghost" end
 end
 assert(foundSettings and foundCopy, "settings and unobtrusive copy action remain accessible")
@@ -1473,7 +1473,7 @@ local tree, _, _, _, _, _, host = loadPanel({ entries = {
 clickButton(tree, "ui.provider_setup")
 local function expandAccount(name)
     for _, card in ipairs(collect(host.tree(), "column")) do
-        if card.props.fill == "error/0.06" and has(labels(card), name) then
+        if card.props.fill == "error/0.04" and has(labels(card), name) then
             clickButton(card, "ui.details")
             return
         end
@@ -1497,7 +1497,7 @@ clickButton(tree, "ui.provider_setup")
 local function cards()
     local found = {}
     for _, column in ipairs(collect(host.tree(), "column")) do
-        if column.props.fill == "error/0.06" then found[#found + 1] = column end
+        if column.props.fill == "error/0.04" then found[#found + 1] = column end
     end
     return found
 end
@@ -1692,7 +1692,7 @@ assert(host.tree().props.key == "overview", "a direct panel open must start with
 local diagnosticsHeader = false
 for _, button in ipairs(collect(host.tree(), "button")) do
     if button.props.tooltip == "ui.provider_setup" and button.props.glyph == "stethoscope"
-        and button.props.variant == "outline" then diagnosticsHeader = true end
+        and button.props.variant == "ghost" then diagnosticsHeader = true end
 end
 assert(diagnosticsHeader, "overview header must include a compact diagnostics action")
 assert(has(labels(host.tree()), "Codex · Work") and has(labels(host.tree()), "Codex · Personal"),
@@ -1737,7 +1737,7 @@ local overviewTab
 for _, row in ipairs(collect(host.tree(), "row")) do
     if row.props.key == "overview-tab" then overviewTab = row end
 end
-assert(overviewTab and overviewTab.props.fill == "surface_container/0.22" and overviewTab.props.borderWidth == 1,
+assert(overviewTab and overviewTab.props.fill == "surface_container/0.00" and overviewTab.props.borderWidth == 1,
     "All accounts must use the same block style as provider tabs")
 assert(type(overviewTab.props.onHover) == "function", "overview tab responds to hover")
 overviewTab.props.onHover("true")
@@ -1994,7 +1994,7 @@ assert(conta2Tab and #labels(conta2Tab) == 0 and conta2Tab.props.tooltip == "Ant
     "named Antigravity tab should show icon only with full tooltip")
 assert(identityRow and has(labels(identityRow), "Antigravity") and not has(labels(identityRow), "Antigravity · conta2") and has(labels(identityRow), "Google AI Pro"),
     "identity row must show the provider and plan without the account label")
-assert(detailTree.props.height >= 320 and detailTree.props.height <= 345,
+assert(detailTree.props.height >= 280 and detailTree.props.height <= 315,
     "detail height must fit two windowed metrics without dead space or clipping")
 end
 
@@ -2072,5 +2072,33 @@ do
     assert(host.renders() == before, "unchanged state must not rebuild the panel")
     host.publishState("polling", true)
     assert(host.renders() == before + 1, "changed state must still rebuild the panel")
+end
+do
+    local tree = loadPanel(timedEntry("Resets in 2d · 60% elapsed"))
+    local primaryReading, quietSettings = false, false
+    for _, label in ipairs(collect(tree, "label")) do
+        if label.props.text == "40%" and label.props.fontSize == 16 then primaryReading = true end
+    end
+    for _, button in ipairs(collect(tree, "button")) do
+        if button.props.tooltip == "ui.settings" then quietSettings = button.props.variant == "ghost" end
+    end
+    local withoutTiming = loadPanel(timedEntry(""))
+    local withTiming = timedEntry("")
+    withTiming.sections[1].reset_at = os.date("!%Y-%m-%dT%H:%M:%SZ", os.time() + 3600)
+    assert(loadPanel(withTiming).props.height > withoutTiming.props.height,
+        "absent timing must not reserve an empty metadata row")
+    local gauges = collect(tree, "progress")
+    assert(primaryReading and quietSettings, "quota readings must lead the visual hierarchy")
+    assert(gauges[1].props.height > gauges[2].props.height, "elapsed time must remain secondary to usage")
+    local _, _, runtime, _, _, _, host = loadPanel({entries={
+        {id="openai@a",display_name="Codex A",status="ready",metrics={{label="Session",percent=30}}},
+        {id="openai@b",display_name="Codex B",status="ready",metrics={{label="Session",percent=40}}},
+    }})
+    runtime.onOpen("overview")
+    local countLabel = false
+    for _, label in ipairs(collect(host.tree(), "label")) do
+        if label.props.text == "ui.account_count" then countLabel = true end
+    end
+    assert(countLabel and host.tree().props.height < 360, "short overviews must show account count without a tall empty viewport")
 end
 io.write("ok: panel degrades safely, sorts usage, and removes unavailable providers\n")
