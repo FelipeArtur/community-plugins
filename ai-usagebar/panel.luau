@@ -1,23 +1,5 @@
 --!nonstrict
 
-local report = nil
-local polling = false
-local refreshQueued = false
-local showSetup = false
-local isOpen = false
-local hasTimeData = false
-local priorityRows = nil
-local showOverview = true
-local hoveredAccount = nil
-local hoveredTab = nil
-local overviewSelection = nil
-local selectedModel = nil
-local selectedModelAccount = nil
-local expandedDiagnosticKey = nil
-local catalog = nil
-local catalogLoading = false
-local catalogError = false
-
 local shared = require("./shared.luau")
 local providerGlyph, parseIso = shared.providerGlyph, shared.parseIso
 local resetClock = shared.resetClock
@@ -31,7 +13,36 @@ local providerWarning, unavailable, readFailure = shared.warning, shared.unavail
 local saysError, transportError = shared.saysError, shared.transportError
 local NO_FAILURE, asFailure = shared.NO_FAILURE, shared.asFailure
 
+local CARD = { gap = 3, padding = 10, radius = 9, fill = "surface_container",
+               border = "outline_variant/0.45", borderWidth = 1 }
+
+local MAX_VISIBLE_TABS = 10
+
+-- Leave room for the native frame within the manifest height limit.
+local MAX_VIEWPORT_HEIGHT = 608
+
+local report = nil
+local polling = false
+local refreshQueued = false
+local showDiagnostics = false
+local isOpen = false
+local hasTimedReadings = false
+local priorityRowsCache = nil
+local showOverview = true
+local hoveredAccount = nil
+local hoveredTab = nil
+local overviewSelection = nil
+local selectedModel = nil
+local selectedModelAccountId = nil
+local expandedDiagnosticKey = nil
+local catalog = nil
+local catalogLoading = false
+local catalogError = false
+
 local failure = NO_FAILURE
+local visibleEntriesCache = nil
+-- Keep the last healthy plan so failed readings can detect a changed allowance.
+local lastHealthyPlans = {}
 
 local function displayMode()
     return noctalia.getConfig("usage_display") == "remaining" and "remaining" or "used"
@@ -44,11 +55,8 @@ local function percentText(metric)
     return text
 end
 
--- Keep the last healthy plan so failed readings can detect a changed allowance.
-local lastPlan = {}
-
 -- Reset and regeneration metadata already have dedicated rows.
-local function plainDetail(detail)
+local function usageDetailText(detail)
     local head = tostring(detail or ""):match("^[^·]*") or ""
     head = noctalia.string.trim(head)
     if head:lower():find("^resets?%s+in") then return "" end
@@ -56,15 +64,14 @@ local function plainDetail(detail)
     return head
 end
 
-local visibleEntries = nil
-local function entries()
-    if visibleEntries == nil then visibleEntries = shared.entries(report) end
-    return visibleEntries
+local function visibleAccountEntries()
+    if visibleEntriesCache == nil then visibleEntriesCache = shared.entries(report) end
+    return visibleEntriesCache
 end
 
-local function currentEntry()
+local function selectedAccountEntry()
     local wanted = noctalia.state.get("selected")
-    local list = entries()
+    local list = visibleAccountEntries()
     for _, entry in ipairs(list) do
         if entry.id == wanted then return entry end
     end
@@ -205,16 +212,13 @@ local function metricRows(section, title, estimatePace)
         })
     end
 
-    local rest = plainDetail(section.detail)
+    local rest = usageDetailText(section.detail)
     if rest ~= "" then
         body[#body + 1] = ui.label({ text = rest, fontSize = 10, color = "on_surface/0.8" })
     end
 
     return body
 end
-
-local CARD = { gap = 3, padding = 10, radius = 9, fill = "surface_container",
-               border = "outline_variant/0.45", borderWidth = 1 }
 
 local function cardStyle(gap, fill, border)
     return { gap = gap, padding = CARD.padding, radius = CARD.radius,
@@ -224,8 +228,8 @@ end
 
 local function priorityDetails(entry, scoped)
     if noctalia.getConfig("show_priorities") ~= true or entry == nil then return nil end
-    if priorityRows == nil then priorityRows = shared.priorities(report) or false end
-    local rows = priorityRows or nil
+    if priorityRowsCache == nil then priorityRowsCache = shared.priorities(report) or false end
+    local rows = priorityRowsCache or nil
     local row = nil
     for _, candidate in ipairs(rows or {}) do
         if candidate.entry.id == entry.id then row = candidate; break end
@@ -275,7 +279,7 @@ local function priorityDetails(entry, scoped)
     return ui.column({ key = "inline-priority", gap = 4 }, body)
 end
 
-local function stackCard(name, readings, priority, highlighted, estimatePace)
+local function quotaCard(name, readings, priority, highlighted, estimatePace)
     local titled = name ~= ""
     local body = {}
     if titled then
@@ -369,7 +373,7 @@ local function noteCard(text, failureLabel)
     })
 end
 
-local function recordAge(entry)
+local function lastReadingAgeText(entry)
     local at = parseIso(entry and entry.fetched_at)
     if at == nil then return noctalia.tr("ui.last_reading_now") end
     local minutes = math.floor((os.time() - at) / 60)
@@ -416,12 +420,12 @@ local function groupReadings(items, windowed, entry)
 end
 
 -- Historical readings use text because gauges imply current data.
-local function recordCard(entry, items, windowed)
+local function lastReadingCard(entry, items, windowed)
     local order, byName = groupReadings(items, windowed, entry)
     if #order == 0 then return nil end
 
     local body = {
-        ui.label({ text = recordAge(entry), fontSize = 12, fontWeight = "semibold",
+        ui.label({ text = lastReadingAgeText(entry), fontSize = 12, fontWeight = "semibold",
                    color = "on_surface", maxLines = 1 }),
     }
     for _, name in ipairs(order) do
@@ -481,7 +485,7 @@ local function isEmptyCredits(section)
     return true
 end
 
-local function otherCard(section, warned)
+local function nonMetricSection(section, warned)
     if section.type == "block" then
         if isEmptyCredits(section) then return nil end
         return blockCard(section)
@@ -534,8 +538,6 @@ local function otherCard(section, warned)
     })
 end
 
-local MAX_VISIBLE_TABS = 10
-
 local function tabsFitWithNames(candidates)
     if type(candidates) ~= "table" or #candidates <= 1 then return true end
     if #candidates >= 3 then return false end
@@ -560,7 +562,7 @@ local function tabSizing(count)
     return { glyphSize = 11, alertSize = 10, paddingH = 3, minHeight = 22, gap = 2 }
 end
 
-local function providerRow(entry, selected, compact, sizing)
+local function accountTab(entry, selected, compact, sizing)
     local tabKey = "provider-" .. tostring(entry.id)
     local hovered = hoveredTab == tabKey
     local displayName = tostring(entry.display_name or entry.name or entry.id or "")
@@ -856,14 +858,14 @@ local function detailPane(entry)
         local failureLabel = readFailure(entry) and noctalia.tr("ui.error.failed") or nil
         cards[#cards + 1] = noteCard(warning, failureLabel)
         local id = tostring(entry.id or "")
-        local previous = lastPlan[id]
+        local previous = lastHealthyPlans[id]
         local current = tostring(entry.plan or "")
         -- A plan change requires a nonempty plan name in both reports.
         if previous ~= nil and previous ~= "" and current ~= "" and previous ~= current then
             cards[#cards + 1] = ui.label({ text = noctalia.tr("ui.plan_changed"), fontSize = 11,
                                            color = "on_surface/0.8", maxLines = 2 })
         else
-            local record = recordCard(entry, items, windowed)
+            local record = lastReadingCard(entry, items, windowed)
             if record ~= nil then cards[#cards + 1] = record end
         end
     else
@@ -882,15 +884,15 @@ local function detailPane(entry)
                     end
                 end
             end
-            cards[#cards + 1] = stackCard(cardName, readings, priorityDetails(entry, windowed),
-                entry.id == selectedModelAccount and name == selectedModel,
+            cards[#cards + 1] = quotaCard(cardName, readings, priorityDetails(entry, windowed),
+                entry.id == selectedModelAccountId and name == selectedModel,
                 shared.baseProvider(entry.id) == "antigravity")
         end
     end
 
     for _, item in ipairs(items) do
         if item.section.type ~= "metric" then
-            local card = otherCard(item.section, warning ~= "")
+            local card = nonMetricSection(item.section, warning ~= "")
             if card ~= nil then cards[#cards + 1] = card end
         end
     end
@@ -898,7 +900,7 @@ local function detailPane(entry)
     if #cards > 0 then
         children[#children + 1] = ui.scroll({ gap = 8,
             paddingV = 2, align = "stretch", flexGrow = 1,
-            revealKey = selectedModel ~= nil and entry.id == selectedModelAccount
+            revealKey = selectedModel ~= nil and entry.id == selectedModelAccountId
                 and "model-card-" .. selectedModel or nil }, cards)
     elseif entry ~= nil then
         children[#children + 1] = ui.row({ gap = 6, align = "center" }, {
@@ -916,15 +918,15 @@ local function requestCatalog()
     noctalia.state.set("command", { action = "catalog", at = noctalia.nowMs() })
 end
 
-local function setupButton(iconOnly)
+local function diagnosticsButton(iconOnly)
     return ui.button({
-        text = not iconOnly and noctalia.tr(showSetup and "ui.back_to_usage" or "ui.provider_setup") or nil,
+        text = not iconOnly and noctalia.tr(showDiagnostics and "ui.back_to_usage" or "ui.provider_setup") or nil,
         tooltip = iconOnly and noctalia.tr("ui.provider_setup") or nil,
-        glyph = showSetup and "arrow-left" or "stethoscope",
+        glyph = showDiagnostics and "arrow-left" or "stethoscope",
         variant = iconOnly and "outline" or "ghost", controlSize = "sm",
         onClick = function()
-            showSetup = not showSetup
-            if showSetup then
+            showDiagnostics = not showDiagnostics
+            if showDiagnostics then
                 expandedDiagnosticKey = nil
                 requestCatalog()
             end
@@ -933,7 +935,7 @@ local function setupButton(iconOnly)
     })
 end
 
-local function recovery(entry, cause, missingCredential)
+local function recoveryGuidanceKey(entry, cause, missingCredential)
     local text = cause:lower()
     if readFailure(entry) then return "ui.diagnostics_update_cli" end
     if shared.terminalAuth(entry) or text:match("http%s*:?%s*40[13]") then
@@ -960,7 +962,7 @@ local function refreshDiagnostics()
     noctalia.state.set("command", { action = "diagnostics", at = noctalia.nowMs() })
 end
 
-local function setupPane()
+local function diagnosticsPane()
     local expandedFound = false
     local function diagnosticCard(name, cause, guidance, details, identity)
         local key = tostring(identity or "global") .. "\0" .. name .. "\0" .. cause .. "\0" .. tostring(details or "")
@@ -1039,7 +1041,7 @@ local function setupPane()
             end
             if cause == "" then cause = noctalia.tr(entry.stale == true and "ui.stale_hint" or "ui.unavailable") end
             local historical = failure.code ~= "" or report.stale == true
-            local guidance = historical and "ui.diagnostics_recheck" or recovery(entry, cause, missingCredentials[base])
+            local guidance = historical and "ui.diagnostics_recheck" or recoveryGuidanceKey(entry, cause, missingCredentials[base])
             local configuring = guidance == "ui.diagnostics_configure"
             rows[#rows + 1] = diagnosticCard(tostring(entry.display_name or entry.name or entry.id or ""),
                 configuring and noctalia.tr("ui.setup_required") or noctalia.tr(entry.stale == true and "ui.stale_hint" or "ui.unavailable"),
@@ -1227,11 +1229,8 @@ local function overviewCard(entry)
             + (not isAntigravity and count > 3 and 16 or 0)
 end
 
--- Leave room for the native frame within the manifest height limit.
-local MAX_VIEWPORT_HEIGHT = 608
-
 local function renderOverview(candidates)
-    local selected = currentEntry()
+    local selected = selectedAccountEntry()
     if selected ~= nil and noctalia.state.get("selected") ~= selected.id then
         noctalia.state.set("selected", selected.id)
     end
@@ -1275,7 +1274,7 @@ local function renderOverview(candidates)
             ui.label({ text = noctalia.tr("ui.title"), fontSize = 14, fontWeight = "bold", color = "on_surface" }),
             ui.spacer({ flexGrow = 1 }),
             ui.row({ gap = 4, align = "center" }, {
-                refreshButton(), setupButton(true),
+                refreshButton(), diagnosticsButton(true),
                 ui.button({ glyph = "settings", variant = "outline", controlSize = "sm",
                     tooltip = noctalia.tr("ui.settings"), onClick = function() noctalia.openSettings() end }),
                 closeButton(),
@@ -1332,23 +1331,23 @@ local function detailHeight(entry)
 end
 
 function render()
-    panel.setWantsSecondTicks(isOpen and not showSetup and hasTimeData)
+    panel.setWantsSecondTicks(isOpen and not showDiagnostics and hasTimedReadings)
     if not isOpen then return end
-    priorityRows = nil
-    if showSetup then
+    priorityRowsCache = nil
+    if showDiagnostics then
         panel.render(ui.column({ key = "diagnostics", gap = 8, padding = 10, flexGrow = 1, align = "stretch" }, {
             ui.row({ gap = 8, align = "center" }, {
                 ui.label({ text = noctalia.tr("ui.provider_setup"), fontSize = 14,
                     fontWeight = "bold", color = "on_surface" }),
                 ui.spacer({ flexGrow = 1 }),
-                setupButton(),
+                diagnosticsButton(),
             }),
             ui.separator({ orientation = "horizontal", color = "outline_variant", opacity = 0.15 }),
-            setupPane(),
+            diagnosticsPane(),
         }))
         return
     end
-    local entry = currentEntry()
+    local entry = selectedAccountEntry()
     if failure.code ~= "" and entry == nil then
         panel.render(ui.column({ key = "error", height = 320, flexGrow = 1, padding = 14, align = "center", justify = "center" }, {
             ui.column({ gap = 10, width = 320 }, {
@@ -1358,13 +1357,13 @@ function render()
                                fontWeight = "bold", color = "on_surface" }),
                 }),
                 errorBlock(),
-                setupButton(),
+                diagnosticsButton(),
             }),
         }))
         return
     end
 
-    local candidates = entries()
+    local candidates = visibleAccountEntries()
 
     if showOverview and #candidates ~= 1 then renderOverview(candidates); return end
     if #candidates == 1 then showOverview = false end
@@ -1404,7 +1403,7 @@ function render()
     end
     for index = start, math.min(#candidates, start + MAX_VISIBLE_TABS - 1) do
         local candidate = candidates[index]
-        tabs[#tabs + 1] = providerRow(candidate, entry ~= nil and candidate.id == entry.id,
+        tabs[#tabs + 1] = accountTab(candidate, entry ~= nil and candidate.id == entry.id,
             compactTabs, sizing)
     end
     if #candidates > MAX_VISIBLE_TABS then
@@ -1450,7 +1449,7 @@ function render()
     end
 
     headerActions[#headerActions + 1] = refreshButton()
-    headerActions[#headerActions + 1] = setupButton(true)
+    headerActions[#headerActions + 1] = diagnosticsButton(true)
     headerActions[#headerActions + 1] = ui.button({
         glyph = "settings",
         variant = "outline", controlSize = "sm",
@@ -1510,20 +1509,20 @@ function render()
         entry ~= nil and detailPane(entry) or ui.column({ gap = 10, padding = 12,
             flexGrow = 1, align = "center", justify = "center" }, {
             ui.label({ text = noctalia.tr("ui.no_usage"), fontSize = 12, color = "on_surface/0.8" }),
-            setupButton(),
+            diagnosticsButton(),
         }),
         footer,
     }))
 end
 
-local function rememberPlans()
+local function updateReportMetadata()
     local seen = {}
-    hasTimeData = false
+    hasTimedReadings = false
     local function timed(value)
-        if hasTimeData or type(value) ~= "table" then return end
-        if parseIso(value.fetched_at) ~= nil or parseIso(value.reset_at) ~= nil then hasTimeData = true end
+        if hasTimedReadings or type(value) ~= "table" then return end
+        if parseIso(value.fetched_at) ~= nil or parseIso(value.reset_at) ~= nil then hasTimedReadings = true end
     end
-    for _, entry in ipairs(entries()) do
+    for _, entry in ipairs(visibleAccountEntries()) do
         if type(entry) == "table" then
             timed(entry)
             for _, metric in ipairs(type(entry.metrics) == "table" and entry.metrics or {}) do timed(metric) end
@@ -1531,7 +1530,7 @@ local function rememberPlans()
             local id = tostring(entry.id or "")
             -- Keep the last healthy plan during an outage.
             if unavailable(entry) then
-                seen[id] = lastPlan[id]
+                seen[id] = lastHealthyPlans[id]
             else
                 seen[id] = tostring(entry.plan or "")
             end
@@ -1540,15 +1539,15 @@ local function rememberPlans()
     for _, row in ipairs(type(report) == "table" and type(report.ranking) == "table" and report.ranking or {}) do
         timed(row)
     end
-    lastPlan = seen
+    lastHealthyPlans = seen
 end
 
 noctalia.state.watch("report", function(value)
     if type(value) == "table" then
         report = value
-        visibleEntries = nil
+        visibleEntriesCache = nil
         failure = NO_FAILURE
-        rememberPlans()
+        updateReportMetadata()
         render()
     end
 end)
@@ -1574,42 +1573,42 @@ end)
 
 noctalia.state.watch("catalog", function(value)
     catalog = value
-    if showSetup then render() end
+    if showDiagnostics then render() end
 end)
 
 noctalia.state.watch("catalog_loading", function(value)
     if catalogLoading == (value == true) then return end
     catalogLoading = value == true
-    if showSetup then render() end
+    if showDiagnostics then render() end
 end)
 
 noctalia.state.watch("catalog_error", function(value)
     if catalogError == (value == true) then return end
     catalogError = value == true
-    if showSetup then render() end
+    if showDiagnostics then render() end
 end)
 
 function onOpen(context)
     isOpen = true
     hoveredAccount, overviewSelection, hoveredTab = nil, nil, nil
     expandedDiagnosticKey = nil
-    showSetup = context == "setup"
+    showDiagnostics = context == "setup"
     local barDetail = noctalia.state.get("bar_detail") == true
     selectedModel = noctalia.state.get("bar_model")
-    selectedModelAccount = selectedModel ~= nil and noctalia.state.get("selected") or nil
+    selectedModelAccountId = selectedModel ~= nil and noctalia.state.get("selected") or nil
     noctalia.state.set("bar_model", nil)
     noctalia.state.set("bar_detail", nil)
     showOverview = context == "overview" or ((context == nil or context == "") and not barDetail)
     catalog = noctalia.state.get("catalog")
     catalogLoading = noctalia.state.get("catalog_loading") == true
     catalogError = noctalia.state.get("catalog_error") == true
-    if not showSetup and not showOverview and type(context) == "string" and context ~= "" then
+    if not showDiagnostics and not showOverview and type(context) == "string" and context ~= "" then
         noctalia.state.set("selected", context)
     end
-    if showSetup then requestCatalog() else requestRefresh() end
+    if showDiagnostics then requestCatalog() else requestRefresh() end
     report = noctalia.state.get("report")
-    visibleEntries = nil
-    rememberPlans()
+    visibleEntriesCache = nil
+    updateReportMetadata()
     failure = asFailure(noctalia.state.get("error"))
     polling = noctalia.state.get("polling") == true
     refreshQueued = noctalia.state.get("refresh_queued") == true
@@ -1617,7 +1616,7 @@ function onOpen(context)
 end
 
 function update()
-    if isOpen and not showSetup and hasTimeData then render() end
+    if isOpen and not showDiagnostics and hasTimedReadings then render() end
 end
 
 function onConfigChanged()
@@ -1629,7 +1628,7 @@ function onClose()
     hoveredAccount, overviewSelection, hoveredTab = nil, nil, nil
     noctalia.state.set("bar_detail", nil)
     noctalia.state.set("bar_model", nil)
-    selectedModel, selectedModelAccount = nil, nil
+    selectedModel, selectedModelAccountId = nil, nil
     panel.setWantsSecondTicks(false)
 end
 
@@ -1638,20 +1637,20 @@ function onKey(chord, pressed)
     local lower = tostring(chord or ""):lower()
     if lower == "escape" then
         if type(panel.close) == "function" then panel.close() end
-    elseif lower == "o" and #entries() > 1 then
-        showSetup = false
+    elseif lower == "o" and #visibleAccountEntries() > 1 then
+        showDiagnostics = false
         hoveredAccount, overviewSelection, hoveredTab = nil, nil, nil
         showOverview = true
         render()
-    elseif not showSetup and showOverview and (lower == "return" or lower == "enter") then
-        local entry = currentEntry()
+    elseif not showDiagnostics and showOverview and (lower == "return" or lower == "enter") then
+        local entry = selectedAccountEntry()
         if entry ~= nil then openAccount(entry) end
     elseif lower == "r" then
-        if showSetup then refreshDiagnostics() else requestRefresh() end
-    elseif not showSetup and (lower == "up" or lower == "down" or lower == "left" or lower == "right") then
-        local list = entries()
+        if showDiagnostics then refreshDiagnostics() else requestRefresh() end
+    elseif not showDiagnostics and (lower == "up" or lower == "down" or lower == "left" or lower == "right") then
+        local list = visibleAccountEntries()
         local currentIndex = 1
-        local current = currentEntry()
+        local current = selectedAccountEntry()
         for index, candidate in ipairs(list) do
             if current ~= nil and candidate.id == current.id then
                 currentIndex = index

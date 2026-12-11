@@ -102,7 +102,7 @@ function M.transportError(value)
     return tostring(value or ""):lower():match("http%s*:?%s*%d%d%d") ~= nil
 end
 
-local function terminalAuthText(value)
+local function isTerminalAuthText(value)
     local text = tostring(value or ""):lower()
     local status = text:match("http%s*:?%s*401") ~= nil
         or text:match("http%s*:?%s*403") ~= nil
@@ -115,7 +115,7 @@ local function terminalAuthText(value)
 end
 
 -- A dated, ready CLI cache remains visible as stale.
-local function cachedReading(entry)
+local function hasCachedReading(entry)
     return type(entry) == "table" and entry.status == "ready" and entry.stale == true
         and M.parseIso(entry.fetched_at) ~= nil
         and ((type(entry.metrics) == "table" and #entry.metrics > 0) or M.balanceText(entry) ~= nil)
@@ -123,11 +123,11 @@ end
 
 function M.terminalAuth(entry)
     if type(entry) ~= "table" then return false end
-    if terminalAuthText(entry.error) then return true end
+    if isTerminalAuthText(entry.error) then return true end
     local sections = type(entry.sections) == "table" and entry.sections or {}
     for _, section in ipairs(sections) do
         if type(section) == "table" and section.type == "text"
-            and terminalAuthText(tostring(section.label or "") .. " "
+            and isTerminalAuthText(tostring(section.label or "") .. " "
                 .. tostring(section.value or "")) then
             return true
         end
@@ -152,7 +152,7 @@ function M.warning(entry)
 end
 
 function M.unavailable(entry)
-    if cachedReading(entry) then return false end
+    if hasCachedReading(entry) then return false end
     if type(entry) ~= "table" then return true end
     if entry.status == "error" or M.warning(entry) ~= "" then return true end
     if entry.stale ~= true then return false end
@@ -182,14 +182,14 @@ function M.asFailure(value)
     }
 end
 
-local ISO_CACHE_LIMIT = 128
-local isoCache = {}
-local isoCacheCount = 0
+local ISO_TIMESTAMP_CACHE_LIMIT = 128
+local isoTimestampCache = {}
+local isoTimestampCacheCount = 0
 
 -- os.time() uses local time; correct the UTC offset with DST disabled.
 function M.parseIso(value)
     if type(value) ~= "string" or #value > 64 then return nil end
-    local cached = isoCache[value]
+    local cached = isoTimestampCache[value]
     if cached ~= nil then return cached end
     local y, mo, d, h, mi, s, tail = value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)(.*)$")
     if y == nil then return nil end
@@ -214,12 +214,12 @@ function M.parseIso(value)
     utc.isdst = false
     local utcAsLocal = os.time(utc)
     local result = asLocal + (asLocal - utcAsLocal) - offset
-    if isoCacheCount >= ISO_CACHE_LIMIT then
-        isoCache = {}
-        isoCacheCount = 0
+    if isoTimestampCacheCount >= ISO_TIMESTAMP_CACHE_LIMIT then
+        isoTimestampCache = {}
+        isoTimestampCacheCount = 0
     end
-    isoCache[value] = result
-    isoCacheCount = isoCacheCount + 1
+    isoTimestampCache[value] = result
+    isoTimestampCacheCount = isoTimestampCacheCount + 1
     return result
 end
 
@@ -304,7 +304,7 @@ function M.blockingMetric(metrics)
 end
 
 -- Use shared quotas when present; model pools constrain only their own models.
-local function sharedMetrics(metrics)
+local function preferredQuotaMetrics(metrics)
     local shared, pools = {}, {}
     for _, metric in ipairs(metrics or {}) do
         if type(metric) == "table" then
@@ -317,7 +317,7 @@ end
 
 function M.headline(entry)
     if type(entry) ~= "table" or type(entry.metrics) ~= "table" then return nil end
-    local metrics = sharedMetrics(entry.metrics)
+    local metrics = preferredQuotaMetrics(entry.metrics)
     if #metrics == 0 then return nil end
 
     local blocking = M.blockingMetric(metrics)
@@ -440,7 +440,7 @@ end
 function M.capsuleMetric(entry, window)
     if type(entry) ~= "table" or type(entry.metrics) ~= "table" then return nil end
     if window == nil or window == "auto" then return M.headline(entry) end
-    local metrics = sharedMetrics(entry.metrics)
+    local metrics = preferredQuotaMetrics(entry.metrics)
     return M.blockingMetric(metrics) or M.windowMetric(metrics, window)
 end
 
@@ -498,7 +498,7 @@ end
 
 function M.dualMetrics(metrics)
     if type(metrics) ~= "table" then return nil, nil end
-    metrics = sharedMetrics(metrics)
+    metrics = preferredQuotaMetrics(metrics)
     if #metrics == 0 then return nil, nil end
     if #metrics == 1 then
         local m = metrics[1]
@@ -552,7 +552,7 @@ function M.entries(report)
     if type(report) ~= "table" or type(report.entries) ~= "table" then return {} end
     local visible, keys = {}, {}
     for _, entry in ipairs(report.entries) do
-        if type(entry) == "table" and (cachedReading(entry) or not M.terminalAuth(entry))
+        if type(entry) == "table" and (hasCachedReading(entry) or not M.terminalAuth(entry))
             and (not M.unavailable(entry) or M.readFailure(entry)) then
             visible[#visible + 1] = entry
             local metric = M.headline(entry)

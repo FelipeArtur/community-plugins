@@ -1,5 +1,14 @@
 --!nonstrict
 
+local shared = require("./shared.luau")
+local providerGlyph, baseProvider = shared.providerGlyph, shared.baseProvider
+local fixedCountdown = shared.fixedCountdown
+local ratio, headline = shared.ratio, shared.headline
+local modelHeadlines, isCritical, dualMetrics = shared.modelHeadlines, shared.isCritical, shared.dualMetrics
+local pace, SEVERITY_RANK = shared.pace, shared.SEVERITY_RANK
+local NO_FAILURE, asFailure = shared.NO_FAILURE, shared.asFailure
+local unavailable = shared.unavailable
+
 local vendor = tostring(noctalia.getConfig("vendor") or "auto")
 local account = noctalia.string.trim(tostring(noctalia.getConfig("account") or ""))
 local extras = tostring(noctalia.getConfig("extras") or "countdown")
@@ -17,31 +26,24 @@ local usageDisplay = tostring(noctalia.getConfig("usage_display") or "used")
 if usageDisplay ~= "remaining" then usageDisplay = "used" end
 local autoProviders = noctalia.getConfig("auto_providers")
 
-local report = nil
+local MAX_TOOLTIP_ROWS = 10
 
-local shared = require("./shared.luau")
-local providerGlyph, baseProvider = shared.providerGlyph, shared.baseProvider
-local fixedCountdown = shared.fixedCountdown
-local ratio, headline = shared.ratio, shared.headline
-local modelHeadlines, isCritical, dualMetrics = shared.modelHeadlines, shared.isCritical, shared.dualMetrics
-local pace, SEVERITY_RANK = shared.pace, shared.SEVERITY_RANK
-local NO_FAILURE, asFailure = shared.NO_FAILURE, shared.asFailure
-local unavailable = shared.unavailable
+local report = nil
 
 local failure = NO_FAILURE
 local scrollOffset = 0
 local scrollTargetId = nil
 
-local visibleEntries = nil
-local readyCache = nil
-local barEntries = {}
+local filteredEntriesCache = nil
+local readyEntriesCache = nil
+local barQuotaEntriesCache = {}
 
-local function entries()
-    if visibleEntries ~= nil then return visibleEntries end
+local function filteredEntries()
+    if filteredEntriesCache ~= nil then return filteredEntriesCache end
     local all = shared.entries(report)
     if vendor ~= "auto" or autoProviders == nil
         or (type(autoProviders) == "table" and next(autoProviders) == nil) then
-        visibleEntries = all
+        filteredEntriesCache = all
         return all
     end
     local filtered = {}
@@ -55,14 +57,14 @@ local function entries()
             end
         end
     end
-    visibleEntries = filtered
+    filteredEntriesCache = filtered
     return filtered
 end
 
 -- The bar follows shared quotas; model pools remain in the tooltip and panel.
-local function barEntry(entry)
+local function barQuotaEntry(entry)
     if baseProvider(entry.id) ~= "antigravity" then return entry end
-    if barEntries[entry] ~= nil then return barEntries[entry] end
+    if barQuotaEntriesCache[entry] ~= nil then return barQuotaEntriesCache[entry] end
     local visible = {}
     for key, value in pairs(entry) do visible[key] = value end
     visible.metrics = {}
@@ -71,31 +73,31 @@ local function barEntry(entry)
             visible.metrics[#visible.metrics + 1] = metric
         end
     end
-    barEntries[entry] = visible
+    barQuotaEntriesCache[entry] = visible
     return visible
 end
 
-local function capsuleMetric(entry) return shared.capsuleMetric(barEntry(entry), quotaWindow) end
+local function capsuleMetric(entry) return shared.capsuleMetric(barQuotaEntry(entry), quotaWindow) end
 local function gaugeMetrics(metrics, selected)
     if quotaWindow ~= "auto" then return selected, nil end
     return dualMetrics(metrics)
 end
 
-local function wantedEntryId()
+local function pinnedEntryId()
     if vendor == "auto" or account == "" then return vendor end
     return vendor .. "@" .. account
 end
 
-local function rank(entry)
-    local metric = headline(barEntry(entry))
+local function entryPriority(entry)
+    local metric = headline(barQuotaEntry(entry))
     if metric == nil then return -1, -1 end
     return SEVERITY_RANK[tostring(metric.severity or "")] or 0, tonumber(metric.percent) or -1
 end
 
-local function readyEntries()
-    if readyCache ~= nil then return readyCache end
+local function sortedReadyEntries()
+    if readyEntriesCache ~= nil then return readyEntriesCache end
     local ready = {}
-    for _, entry in ipairs(entries()) do
+    for _, entry in ipairs(filteredEntries()) do
         if (entry.status ~= "error" and not unavailable(entry)) or shared.readFailure(entry) then
             ready[#ready + 1] = entry
         end
@@ -108,7 +110,7 @@ local function readyEntries()
     end
     local keys = {}
     for _, entry in ipairs(ready) do
-        local severity, percent = rank(entry)
+        local severity, percent = entryPriority(entry)
         keys[entry] = { severity = severity, percent = percent, primary = isPrimary(entry), id = tostring(entry.id) }
     end
     table.sort(ready, function(a, b)
@@ -118,14 +120,14 @@ local function readyEntries()
         if ka.primary ~= kb.primary then return ka.primary end
         return ka.id < kb.id
     end)
-    readyCache = ready
+    readyEntriesCache = ready
     return ready
 end
 
-local function shown()
+local function displayedEntries()
     if vendor ~= "auto" then
-        local all = entries()
-        local wanted = wantedEntryId()
+        local all = filteredEntries()
+        local wanted = pinnedEntryId()
         for _, entry in ipairs(all) do
             if entry.id == wanted then
                 if unavailable(entry) and not shared.readFailure(entry) then return {}, 0 end
@@ -135,7 +137,7 @@ local function shown()
         return {}, 0
     end
 
-    local ready = readyEntries()
+    local ready = sortedReadyEntries()
 
     if scrollTargetId ~= nil then
         local found = false
@@ -158,9 +160,9 @@ local function shown()
     return picked, #ready - #picked
 end
 
-local function pinnedDown()
+local function unavailablePinnedEntry()
     if vendor == "auto" then return nil end
-    local wanted = wantedEntryId()
+    local wanted = pinnedEntryId()
     local all = type(report) == "table" and type(report.entries) == "table" and report.entries or {}
     for _, entry in ipairs(all) do
         if type(entry) == "table" and entry.id == wanted and unavailable(entry) then return entry end
@@ -173,7 +175,7 @@ local function severityRole(metric, calm)
     return shared.severityRole(metric, calm)
 end
 
-local function shortName(entry)
+local function providerLabel(entry)
     local name = tostring(entry.display_name or entry.name or entry.id or "")
     if vendor ~= "auto" and account ~= "" then return name end
     -- Hide automatic account suffixes to avoid resizing the capsule between polls.
@@ -192,19 +194,19 @@ local function metricFill(metric)
     return severityRole(metric, "primary")
 end
 
-local function bars(mShort, mWeekly, width)
-    if mShort == nil and mWeekly == nil then return nil end
+local function quotaGauges(shortMetric, weeklyMetric, width)
+    if shortMetric == nil and weeklyMetric == nil then return nil end
 
-    local pShort = shared.displayPercent(mShort, usageDisplay)
-    local pWeekly = shared.displayPercent(mWeekly, usageDisplay)
+    local shortPercent = shared.displayPercent(shortMetric, usageDisplay)
+    local weeklyPercent = shared.displayPercent(weeklyMetric, usageDisplay)
 
-    if pShort == nil and pWeekly == nil then return nil end
+    if shortPercent == nil and weeklyPercent == nil then return nil end
 
-    local fShort = mShort and metricFill(mShort) or "primary"
-    local fWeekly = mWeekly and metricFill(mWeekly) or "primary"
+    local shortFill = shortMetric and metricFill(shortMetric) or "primary"
+    local weeklyFill = weeklyMetric and metricFill(weeklyMetric) or "primary"
 
-    local topProgress = pShort ~= nil and pShort or (pWeekly or 0)
-    local topFill = pShort ~= nil and fShort or fWeekly
+    local topProgress = shortPercent ~= nil and shortPercent or (weeklyPercent or 0)
+    local topFill = shortPercent ~= nil and shortFill or weeklyFill
 
     local stack = {
         ui.progress({
@@ -217,10 +219,10 @@ local function bars(mShort, mWeekly, width)
         }),
     }
 
-    if pWeekly ~= nil and pShort ~= nil then
+    if weeklyPercent ~= nil and shortPercent ~= nil then
         stack[#stack + 1] = ui.progress({
-            progress = ratio(pWeekly),
-            fill = fWeekly,
+            progress = ratio(weeklyPercent),
+            fill = weeklyFill,
             track = "on_surface/0.10",
             radius = 2,
             width = width,
@@ -268,24 +270,24 @@ local function hideExhaustedValue(metric)
         and fixedCountdown(metric) ~= ""
 end
 
-local function withCountdown(value, metric, isVert)
+local function withCountdown(value, metric, isVertical)
     if extras ~= "countdown" and extras ~= "both" then return value end
-    local pct = type(metric) == "table" and tonumber(metric.percent) or 0
-    if not isCritical(metric) and pct < 90 then return value end
+    local usedPercent = type(metric) == "table" and tonumber(metric.percent) or 0
+    if not isCritical(metric) and usedPercent < 90 then return value end
     local left = fixedCountdown(metric)
     if left == "" then return value end
-    local color = pct >= 100 and "error" or "on_surface/0.8"
+    local color = usedPercent >= 100 and "error" or "on_surface/0.8"
     local countdown = ui.row({ gap = 3, align = "center" }, {
         ui.glyph({ name = "clock", size = 11, color = color }),
         ui.label({ text = left, fontSize = 11, color = color, maxLines = 1 }),
     })
     if value == nil then return countdown end
-    return isVert and ui.column({ gap = 2, align = "center" }, { value, countdown })
+    return isVertical and ui.column({ gap = 2, align = "center" }, { value, countdown })
         or ui.row({ gap = 6, align = "center" }, { value, countdown })
 end
 
-local function separator(isVert)
-    return isVert
+local function separator(isVertical)
+    return isVertical
         and ui.box({ width = 12, height = 1, fill = "on_surface_variant", opacity = 0.3 })
         or ui.box({ width = 1, height = 14, fill = "on_surface_variant", opacity = 0.3 })
 end
@@ -298,15 +300,15 @@ local function openDetail(id, model)
     noctalia.togglePanel("felipeartur/ai-usagebar:panel")
 end
 
-local function chip(entry, flagged, isVert)
-    entry = barEntry(entry)
+local function providerChip(entry, refreshFailed, isVertical)
+    entry = barQuotaEntry(entry)
     if shared.readFailure(entry) then
         local nodes = { ui.label({ text = "—", color = "on_surface_variant" }) }
         if showGlyph then
             table.insert(nodes, glyphAfter and #nodes + 1 or 1,
                 readingGlyph(providerGlyph(entry.id, entry.brand), "error"))
         end
-        if isVert then
+        if isVertical then
             return ui.column({ gap = 2, align = "center" }, nodes), #modelHeadlines(entry) > 0
         end
         return ui.row({ gap = 4, align = "center" }, nodes), #modelHeadlines(entry) > 0
@@ -322,54 +324,54 @@ local function chip(entry, flagged, isVert)
     local hasSubmodels = #submodels > 0
 
     local glyph = (showGlyph and not hasSubmodels)
-        and readingGlyph(providerGlyph(entry.id, entry.brand), flagged and "error" or "on_surface") or nil
-    local pct = nil
+        and readingGlyph(providerGlyph(entry.id, entry.brand), refreshFailed and "error" or "on_surface") or nil
+    local valueNode = nil
     if showValue or hasSubmodels then
         if hasSubmodels then
             local parts = {}
             for _, item in ipairs(submodels) do
                 local shownMetric = quotaWindow == "auto" and (item.blockingMetric or item.metric)
                     or shared.capsuleMetric({ metrics = item.metrics }, quotaWindow)
-                local mTint = colorByUsage and isCritical(shownMetric) and "error"
+                local modelTint = colorByUsage and isCritical(shownMetric) and "error"
                     or severityRole(shownMetric, "on_surface")
                 local rowChildren = {}
                 local modelGlyph = showGlyph and readingGlyph(item.glyph or providerGlyph(entry.id, entry.brand),
-                    flagged and "error" or "on_surface") or nil
+                    refreshFailed and "error" or "on_surface") or nil
                 if modelGlyph and not glyphAfter then rowChildren[#rowChildren + 1] = modelGlyph end
-                if showName and not isVert then
+                if showName and not isVertical then
                     rowChildren[#rowChildren + 1] = ui.label({
                         text = item.displayName or item.model,
                         color = "on_surface_variant", maxLines = 1, maxWidth = 140,
                     })
                 end
 
-                if visualization == "gauge" and not isVert then
-                    local mShort, mWeekly = gaugeMetrics(item.metrics, shownMetric)
-                    local barNode = bars(mShort, mWeekly, 22)
+                if visualization == "gauge" and not isVertical then
+                    local shortMetric, weeklyMetric = gaugeMetrics(item.metrics, shownMetric)
+                    local barNode = quotaGauges(shortMetric, weeklyMetric, 22)
                     if barNode ~= nil then rowChildren[#rowChildren + 1] = barNode end
                 end
                 local value = showValue and not hideExhaustedValue(shownMetric) and ui.label({
                     text = shared.metricText(shownMetric, usageDisplay),
-                    color = mTint,
+                    color = modelTint,
                     maxLines = 1,
                 }) or nil
-                local reading = withCountdown(value, shownMetric, isVert)
+                local reading = withCountdown(value, shownMetric, isVertical)
                 if reading ~= nil then rowChildren[#rowChildren + 1] = reading end
                 if modelGlyph and glyphAfter then rowChildren[#rowChildren + 1] = modelGlyph end
                 if #parts > 0 and #rowChildren > 0 then
-                    parts[#parts + 1] = separator(isVert)
+                    parts[#parts + 1] = separator(isVertical)
                 end
                 if #rowChildren > 0 then
-                    local target = { key = "model-click-" .. tostring(item.model), gap = isVert and 2 or 4,
+                    local target = { key = "model-click-" .. tostring(item.model), gap = isVertical and 2 or 4,
                         align = "center", onClick = function() openDetail(entry.id, item.model) end }
-                    parts[#parts + 1] = isVert and ui.column(target, rowChildren) or ui.row(target, rowChildren)
+                    parts[#parts + 1] = isVertical and ui.column(target, rowChildren) or ui.row(target, rowChildren)
                 end
             end
-            pct = isVert
+            valueNode = isVertical
                 and ui.column({ gap = 3, align = "center" }, parts)
                 or ui.row({ gap = 8, align = "center" }, parts)
         elseif not hideExhaustedValue(metric) then
-            pct = ui.label({
+            valueNode = ui.label({
                 text = text,
                 color = tint,
                 maxLines = 1,
@@ -377,13 +379,13 @@ local function chip(entry, flagged, isVert)
         end
     end
 
-    if isVert then
+    if isVertical then
         local vertNodes = {}
         if not glyphAfter and glyph ~= nil then vertNodes[#vertNodes + 1] = glyph end
         if percent ~= nil and visualization == "gauge" and not hasSubmodels then
             vertNodes[#vertNodes + 1] = miniGauge(percent, fill)
         end
-        local reading = hasSubmodels and pct or withCountdown(pct, metric, true)
+        local reading = hasSubmodels and valueNode or withCountdown(valueNode, metric, true)
         if reading ~= nil then vertNodes[#vertNodes + 1] = reading end
         if glyphAfter and glyph ~= nil then vertNodes[#vertNodes + 1] = glyph end
         if entry.stale == true then
@@ -393,7 +395,7 @@ local function chip(entry, flagged, isVert)
     end
 
     local accountTag = hasSubmodels and pinnedAccountLabel(entry) or nil
-    local nameText = hasSubmodels and accountTag or (not hasSubmodels and shortName(entry) or nil)
+    local nameText = hasSubmodels and accountTag or (not hasSubmodels and providerLabel(entry) or nil)
     local name = showName and nameText ~= nil and nameText ~= "" and ui.label({ text = nameText,
                                          color = "on_surface_variant", maxLines = 1, maxWidth = 140 }) or nil
 
@@ -403,14 +405,14 @@ local function chip(entry, flagged, isVert)
     if not glyphAfter then add(glyph) end
     add(name)
     if visualization == "gauge" and not hasSubmodels then
-        local mShort, mWeekly = gaugeMetrics(entry.metrics, metric)
-        local barNode = bars(mShort, mWeekly, 32)
+        local shortMetric, weeklyMetric = gaugeMetrics(entry.metrics, metric)
+        local barNode = quotaGauges(shortMetric, weeklyMetric, 32)
         if barNode == nil and percent ~= nil then
-            barNode = bars(metric, nil, 32)
+            barNode = quotaGauges(metric, nil, 32)
         end
         add(barNode)
     end
-    add(hasSubmodels and pct or withCountdown(pct, metric, false))
+    add(hasSubmodels and valueNode or withCountdown(valueNode, metric, false))
     if glyphAfter then add(glyph) end
 
     if extras == "pace" or extras == "both" then
@@ -431,7 +433,6 @@ local function chip(entry, flagged, isVert)
     return ui.row({ gap = 6, align = "center" }, nodes), hasSubmodels
 end
 
-local MAX_TOOLTIP_ROWS = 10
 local function windowTitle(title, metric)
     local seconds = tonumber(metric and metric.window_secs)
     local tag = tostring(metric and metric.label or "")
@@ -464,13 +465,13 @@ local function tooltipSummary(picked, hidden)
         return { { key = noctalia.tr("ui.title"), value = noctalia.tr("ui.error." .. failure.code) }, more }
     end
     if #picked == 0 then
-        local down = pinnedDown()
+        local down = unavailablePinnedEntry()
         if down ~= nil then
             return { { key = tostring(down.display_name or down.id), value = noctalia.tr("ui.unavailable") }, more }
         end
         local waiting = noctalia.tr("ui.waiting")
         if vendor ~= "auto" then
-            waiting = noctalia.tr("ui.not_configured", { vendor = wantedEntryId() })
+            waiting = noctalia.tr("ui.not_configured", { vendor = pinnedEntryId() })
         elseif autoProviders ~= nil and (type(autoProviders) ~= "table" or next(autoProviders) ~= nil) then
             waiting = noctalia.tr("ui.no_matching_providers")
         end
@@ -547,19 +548,19 @@ local function tooltip(picked, hidden)
 end
 
 local function render()
-    local isVert = type(barWidget.isVertical) == "function" and barWidget.isVertical() or false
-    local picked, hidden = shown()
+    local isVertical = type(barWidget.isVertical) == "function" and barWidget.isVertical() or false
+    local picked, hidden = displayedEntries()
     -- Keep the last reading visible with a failure indicator.
-    local flagged = failure.code ~= "" and #picked > 0
+    local refreshFailed = failure.code ~= "" and #picked > 0
 
     local children = {}
     for _, entry in ipairs(picked) do
-        if #children > 0 then children[#children + 1] = separator(isVert) end
-        local content, hasSubmodels = chip(entry, flagged, isVert)
+        if #children > 0 then children[#children + 1] = separator(isVertical) end
+        local content, hasSubmodels = providerChip(entry, refreshFailed, isVertical)
         if not hasSubmodels then
             local props = { key = "provider-click-" .. tostring(entry.id),
                 onClick = function() openDetail(entry.id, nil) end }
-            content = isVert and ui.column(props, { content }) or ui.row(props, { content })
+            content = isVertical and ui.column(props, { content }) or ui.row(props, { content })
         end
         children[#children + 1] = content
     end
@@ -574,7 +575,7 @@ local function render()
                                              color = "on_surface_variant", maxLines = 1 })
     end
 
-    if isVert then
+    if isVertical then
         barWidget.render(ui.column({ gap = 5, align = "center" }, children))
     else
         barWidget.render(ui.row({ gap = 8, align = "center" }, children))
@@ -585,7 +586,7 @@ end
 noctalia.state.watch("report", function(value)
     if type(value) == "table" then
         report = value
-        visibleEntries, readyCache, barEntries = nil, nil, {}
+        filteredEntriesCache, readyEntriesCache, barQuotaEntriesCache = nil, nil, {}
         failure = NO_FAILURE
         render()
     end
@@ -599,8 +600,8 @@ noctalia.state.watch("error", function(value)
 end)
 
 function onClick()
-    local picked = shown()
-    noctalia.state.set("selected", picked[1] ~= nil and picked[1].id or wantedEntryId())
+    local picked = displayedEntries()
+    noctalia.state.set("selected", picked[1] ~= nil and picked[1].id or pinnedEntryId())
     noctalia.state.set("bar_model", nil)
     noctalia.state.set("bar_detail", noctalia.getConfig("panel_view") == "provider" and picked[1] ~= nil)
     noctalia.togglePanel("felipeartur/ai-usagebar:panel")
@@ -608,7 +609,7 @@ end
 
 function onScroll(_axis, steps, _startsGesture)
     if vendor ~= "auto" or steps == 0 then return end
-    local ready = readyEntries()
+    local ready = sortedReadyEntries()
     if #ready <= 1 then return end
 
     scrollOffset = (scrollOffset + (steps > 0 and 1 or -1)) % #ready

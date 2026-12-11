@@ -183,7 +183,7 @@ assert(shared.providerGlyph("anthropic@gmail") == shared.providerGlyph("anthropi
     "an account should inherit the provider's glyph")
 assert(shared.providerGlyph("unknown") == "brain", "an unknown provider falls back")
 
-local intervalBody = assert(read("service.luau"):match("local function intervalMs%(%)\n(.-)\nend"))
+local intervalBody = assert(read("service.luau"):match("local function refreshIntervalMs%(%)\n(.-)\nend"))
 for _, case in ipairs({
     { 0, 60000 }, { 121, 7200000 }, { 1.5, 90000 },
     { 0/0, 300000 }, { math.huge, 300000 }, { -math.huge, 300000 },

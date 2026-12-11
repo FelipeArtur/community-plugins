@@ -1,11 +1,11 @@
 --!nonstrict
 -- One shared poller serves every widget instance.
 
-local COMMAND = "ai-usagebar usage --json"
+local USAGE_COMMAND = "ai-usagebar usage --json"
 local shared = require("./shared.luau")
 local prioritiesUnsupported = false
 
-local function intervalMs()
+local function refreshIntervalMs()
     local minutes = tonumber(noctalia.getConfig("refresh_minutes")) or 5
     if minutes ~= minutes or minutes == math.huge or minutes == -math.huge then minutes = 5 end
     minutes = math.max(1, math.min(120, minutes))
@@ -15,11 +15,11 @@ end
 -- Redact quoted request credentials before publishing CLI text.
 local SECRET_VALUE = "[^%s\"',}]+"
 local SECRET_PATTERNS = {}
-local function anyCase(word)
+local function caseInsensitivePattern(word)
     return (word:gsub("%a", function(c) return "[" .. c:upper() .. c .. "]" end))
 end
 for _, word in ipairs({ "key", "token", "secret", "password" }) do
-    local name = "[%w_%-]*" .. anyCase(word) .. "[%w_%-]*"
+    local name = "[%w_%-]*" .. caseInsensitivePattern(word) .. "[%w_%-]*"
     SECRET_PATTERNS[#SECRET_PATTERNS + 1] = {
         word = word,
         -- Only token counters may retain numeric values; other credential words override this exemption.
@@ -31,18 +31,18 @@ for _, word in ipairs({ "key", "token", "secret", "password" }) do
 end
 local HEADER_PATTERNS = {}
 for _, word in ipairs({ "authorization", "cookie" }) do
-    HEADER_PATTERNS[word] = "(" .. anyCase(word) .. "[\"']?%s*[:=]%s*).*"
+    HEADER_PATTERNS[word] = "(" .. caseInsensitivePattern(word) .. "[\"']?%s*[:=]%s*).*"
 end
 
 -- Allow short numeric token counts, but redact access_token and other credentials.
-local function isReading(prefix, value)
+local function isTokenCounter(prefix, value)
     local label = prefix:lower():match("([%w_%-]+)[\"']?%s*:%s*[\"']?$")
     local metric = label ~= nil and (label == "token" or label:find("tokens", 1, true) ~= nil)
     return metric and #value <= 9 and value:match("^%d[%d%.,]*%%?$") ~= nil
 end
 
-local function redactColon(prefix, value)
-    if isReading(prefix, value) then return prefix .. value end
+local function redactColonCredential(prefix, value)
+    if isTokenCounter(prefix, value) then return prefix .. value end
     return prefix .. "<redacted>"
 end
 -- Require a token-length suffix so a bare "sk-" in prose stays readable.
@@ -85,7 +85,7 @@ local function safeText(value)
                     text = text:gsub(secret.assign, "%1<redacted>")
                 end
                 if hasColon then
-                    text = text:gsub(secret.colon, secret.keepsReadings and redactColon or "%1<redacted>")
+                    text = text:gsub(secret.colon, secret.keepsReadings and redactColonCredential or "%1<redacted>")
                 end
             end
         end
@@ -159,7 +159,7 @@ local function scrub(value, cache)
             if kind == "redact" then
                 sensitive = true
             elseif kind == "token" then
-                sensitive = not isReading(key .. ":", tostring(inner))
+                sensitive = not isTokenCounter(key .. ":", tostring(inner))
             end
         end
         if sensitive then value[key] = "<redacted>" else value[key] = scrub(inner, cache) end
@@ -171,7 +171,7 @@ local function failure(code, detail)
     return { code = code, detail = safeText(detail) }
 end
 
-local function classify(result)
+local function processFailure(result)
     if result == nil then return failure("spawn_failed") end
     if result.timedOut then return failure("timed_out") end
 
@@ -193,12 +193,12 @@ local MAX_DOCUMENT_DEPTH = 32
 local MAX_DOCUMENT_NODES = 20000
 local MAX_REPORT_ACCOUNTS = 128
 
-local function documentBudget(value, depth, remaining)
+local function remainingDocumentBudget(value, depth, remaining)
     if depth > MAX_DOCUMENT_DEPTH or remaining < 1 then return nil end
     remaining = remaining - 1
     if type(value) == "table" then
         for _, inner in pairs(value) do
-            remaining = documentBudget(inner, depth + 1, remaining)
+            remaining = remainingDocumentBudget(inner, depth + 1, remaining)
             if remaining == nil then return nil end
         end
     end
@@ -209,14 +209,14 @@ local function decodeDocument(stdout)
     if #stdout > MAX_JSON_BYTES then return nil, true end
     local ok, decoded = pcall(noctalia.json.decode, stdout)
     if not ok or decoded == nil then return nil, false end
-    if documentBudget(decoded, 1, MAX_DOCUMENT_NODES) == nil then return nil, true end
+    if remainingDocumentBudget(decoded, 1, MAX_DOCUMENT_NODES) == nil then return nil, true end
     return decoded, false
 end
 
 local catalogInFlight = false
-local lastCatalogStart = nil
+local lastCatalogStartMs = nil
 
-local function publicCatalog(document)
+local function catalogPublicFields(document)
     if type(document) ~= "table" or type(document.vendors) ~= "table" then return nil end
     local vendors, count = {}, 0
     for key, vendor in pairs(document.vendors) do
@@ -245,16 +245,16 @@ end
 
 local function loadCatalog()
     local now = noctalia.nowMs()
-    if catalogInFlight or (lastCatalogStart ~= nil and now - lastCatalogStart < 2000) then return end
+    if catalogInFlight or (lastCatalogStartMs ~= nil and now - lastCatalogStartMs < 2000) then return end
     catalogInFlight = true
-    lastCatalogStart = now
+    lastCatalogStartMs = now
     noctalia.state.set("catalog_loading", true)
     local started = noctalia.runAsync("ai-usagebar vendors --json", function(result)
         local decoded
         if result ~= nil and not result.timedOut and result.exitCode == 0 then
             decoded = decodeDocument(result.stdout or "")
         end
-        local catalog = publicCatalog(decoded)
+        local catalog = catalogPublicFields(decoded)
         if catalog ~= nil then noctalia.state.set("catalog", catalog) end
         noctalia.state.set("catalog_error", catalog == nil)
         catalogInFlight = false
@@ -267,19 +267,19 @@ local function loadCatalog()
     end
 end
 
-local inFlight = false
-local pendingRefresh = false
+local usageInFlight = false
+local refreshPending = false
 
 local MIN_GAP_MS = 2000
-local lastStart = 0
+local lastUsageStartMs = 0
 
 local function queueRefresh()
-    pendingRefresh = true
+    refreshPending = true
     noctalia.state.set("refresh_queued", true)
     noctalia.setUpdateInterval(250)
 end
 
-local function keepAntigravityReading(report)
+local function retainAntigravityReading(report)
     local previous = nil
     for index, entry in ipairs(report.entries) do
         if type(entry) == "table" and shared.baseProvider(entry.id) == "antigravity"
@@ -302,26 +302,26 @@ local function keepAntigravityReading(report)
 end
 
 local function refresh()
-    if inFlight then
+    if usageInFlight then
         queueRefresh()
         return
     end
     local now = noctalia.nowMs()
-    if MIN_GAP_MS - (now - lastStart) > 0 then
+    if MIN_GAP_MS - (now - lastUsageStartMs) > 0 then
         queueRefresh()
         return
     end
-    lastStart = now
-    pendingRefresh = false
-    noctalia.setUpdateInterval(intervalMs())
-    inFlight = true
+    lastUsageStartMs = now
+    refreshPending = false
+    noctalia.setUpdateInterval(refreshIntervalMs())
+    usageInFlight = true
     noctalia.state.set("refresh_queued", false)
     noctalia.state.set("polling", true)
 
     local priorities = noctalia.getConfig("show_priorities") == true and not prioritiesUnsupported
-    local command = priorities and (COMMAND .. " --priorities") or COMMAND
+    local command = priorities and (USAGE_COMMAND .. " --priorities") or USAGE_COMMAND
     local started = noctalia.runAsync(command, function(result)
-        inFlight = false
+        usageInFlight = false
         noctalia.state.set("polling", false)
 
         local stderr = tostring(result and result.stderr or ""):lower()
@@ -344,20 +344,20 @@ local function refresh()
         if type(decoded) == "table" and type(decoded.entries) == "table" then
             -- Nonzero exit codes can still carry valid per-provider failures.
             local safeReport = scrub(decoded)
-            keepAntigravityReading(safeReport)
+            retainAntigravityReading(safeReport)
             noctalia.state.set("report", safeReport)
             noctalia.state.set("error", failure(""))
         else
-            noctalia.state.set("error", tooLarge and failure("too_large") or classify(result))
+            noctalia.state.set("error", tooLarge and failure("too_large") or processFailure(result))
         end
 
-        if pendingRefresh then refresh() end
+        if refreshPending then refresh() end
     end, 60000)
 
     -- A refused spawn never invokes its callback; release the in-flight state here.
     if not started then
-        inFlight = false
-        pendingRefresh = false
+        usageInFlight = false
+        refreshPending = false
         noctalia.state.set("refresh_queued", false)
         noctalia.state.set("polling", false)
         noctalia.state.set("error", failure("spawn_failed"))
@@ -372,14 +372,14 @@ noctalia.state.watch("command", function(value)
 end)
 
 function update()
-    if inFlight then return end
+    if usageInFlight then return end
     refresh()
 end
 
 function onConfigChanged()
     prioritiesUnsupported = false
     noctalia.state.set("priorities_supported", nil)
-    noctalia.setUpdateInterval(intervalMs())
+    noctalia.setUpdateInterval(refreshIntervalMs())
     refresh()
 end
 
@@ -391,5 +391,5 @@ function onIpc(event, payload)
     end
 end
 
-noctalia.setUpdateInterval(intervalMs())
+noctalia.setUpdateInterval(refreshIntervalMs())
 refresh()

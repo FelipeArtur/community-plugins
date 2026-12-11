@@ -28,10 +28,9 @@ local function loadSlice(endMarker, returns)
     return load(chunk .. "\nreturn " .. returns, SOURCE, "t", env)()
 end
 
--- The first slice runs from the redaction constants through scrub, which is what
--- the poller's callback actually calls; the second reaches on to classify.
+-- Load redaction and process-failure helpers without starting the poller.
 local safeText, scrub = loadSlice("local function failure", "safeText, scrub")
-local classify = loadSlice("local inFlight", "classify")
+local classify = loadSlice("local usageInFlight", "processFailure")
 
 -- Each case names the material that must not survive.
 local SECRETS = {
