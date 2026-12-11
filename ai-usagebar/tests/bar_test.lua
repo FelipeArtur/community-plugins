@@ -40,6 +40,7 @@ local function loadBar(config, report, err)
         error = err or { code = "", detail = "" },
     }
     local rendered, tooltip
+    local allocations = {}
     local watchers = {}
     local noctalia = {
         getConfig = function(key) return config[key] end,
@@ -66,6 +67,7 @@ local function loadBar(config, report, err)
     local ui = setmetatable({}, {
         __index = function(_, kind)
             return function(props, children)
+                allocations[kind] = (allocations[kind] or 0) + 1
                 return { kind = kind, props = props or {}, children = children or {} }
             end
         end,
@@ -98,6 +100,7 @@ local function loadBar(config, report, err)
         values = values,
         rendered = function() return rendered end,
         sorts = function() return sorts end,
+        allocations = allocations,
         tooltip = function() return tooltip end,
         publish = function(nextReport)
             values.report = nextReport
@@ -214,9 +217,7 @@ local sameProvider = loadBar({
 assert(sameProvider.tooltip()[1].key == "Codex · alpha",
     "named accounts of the same primary provider should keep lexical order")
 
--- A provider whose service is down is dropped from the bar on the first report
--- that says so: the CLI keeps serving what it cached, and a frozen number beside
--- live ones reads as live.
+-- Unavailable providers leave the bar after a failed report.
 local function downEntry(id, displayName, percent)
     local down = entry(id, displayName, percent)
     down.sections = {
@@ -291,9 +292,7 @@ local primaryNamed = loadBar({
 assert(primaryNamed.tooltip()[1].key == "Codex · work",
     "a primary reported as a full account id still breaks the tie")
 
--- A failed read flags the capsule without resizing it: the signal rides on the
--- colour of something already drawn, so the neighbouring widget does not move
--- once per failed cycle.
+-- Failures change existing glyph colors without resizing the capsule.
 local function glyphColor(node, name)
     if type(node) ~= "table" then return nil end
     if node.kind == "glyph" and node.props.name == name then return node.props.color end
@@ -790,7 +789,6 @@ local nousRows = nousBalanceBar.tooltip()
 assert(#nousRows == 1 and nousRows[1].key == "Nous Research" and nousRows[1].value == "8.19",
     "a balance provider's tooltip should not report no usage")
 
-
 local threeWindows = { id = "opencode-go", display_name = "Go", status = "ready", metrics = {
     { label = "Session", percent = 20, window_secs = 18000, severity = "low" },
     { label = "Weekly", percent = 60, window_secs = 604800, severity = "high" },
@@ -999,7 +997,6 @@ for _, mode in ipairs({ "used", "remaining" }) do
     assert(described, "the tooltip names the partial refill instead of a full reset")
 end
 
-
 -- Main provider marks use a consistent readable slot, and reset clock appears only near/at limit.
 do
 local lowItem = entry("openai", "Codex", 70)
@@ -1089,7 +1086,6 @@ do
         "auto_providers should allow selecting a specific antigravity@account")
 end
 
-
 -- Tooltip durations come from the report, never the metric's position.
 do
 local function windowed(seconds, label)
@@ -1124,4 +1120,15 @@ bar.publish({entries={entry("openai","Codex",10),entry("anthropic","Claude",90)}
 assert(bar.sorts()>initial,"new reports must rebuild account ordering")
 end
 
+-- Hidden model gauges must not allocate UI nodes.
+do
+    local report = {entries={{id="antigravity",status="ready",metrics={
+        {label="Gemini",percent=40,window_secs=18000},
+        {label="Claude & GPT OSS",percent=50,window_secs=18000},
+    }}}}
+    for _, config in ipairs({{visualization="none"},{vertical=true}}) do
+        local result = loadBar(config, report)
+        assert((result.allocations.progress or 0) == 0, "hidden model gauges must not be constructed")
+    end
+end
 io.write("ok: account selection, unavailable providers, and a steady capsule\n")

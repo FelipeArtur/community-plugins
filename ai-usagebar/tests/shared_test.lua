@@ -1,6 +1,4 @@
--- Regression tests for shared date parsing. Run with a timezone that observes DST:
---
---   TZ=America/New_York lua tests/shared_test.lua
+-- Run with an explicit TZ, including America/New_York, to cover DST boundaries.
 
 assert(os.getenv("TZ") ~= nil, "run with an explicit TZ, including America/New_York")
 
@@ -428,4 +426,21 @@ do
     assert(shared.parseIso("not a timestamp") == nil, "cache use must preserve input validation")
 end
 
+-- Sorting evaluates each account's headline once and keeps stable ties.
+do
+    local original = shared.headline
+    local calls = 0
+    shared.headline = function(entry)
+        calls = calls + 1
+        return original(entry)
+    end
+    local entries = {}
+    for index = 1, 12 do
+        entries[index] = {id="openai@" .. index,status="ready",metrics={{percent=50}}}
+    end
+    local sorted = shared.entries({entries=entries})
+    assert(calls == #entries, "sorting must not recompute headlines inside comparisons")
+    for index, entry in ipairs(sorted) do assert(entry == entries[index], "equal quotas must keep CLI order") end
+    shared.headline = original
+end
 io.write("ok: shared timestamps, availability, and provider order\n")

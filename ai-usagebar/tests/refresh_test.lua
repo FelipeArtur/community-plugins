@@ -164,11 +164,7 @@ local shared = assert(load(read("shared.luau"), "shared", "t", sharedEnv))()
 local incompleteFailure = shared.asFailure({})
 assert(incompleteFailure.code == "" and incompleteFailure.detail == "",
     "an incomplete failure table should behave as no failure")
--- Read the offered providers out of the manifest rather than listing them again
--- here: a copy of the dropdown is a third place to keep the same set current, and
--- the one that silently stops matching. What is worth asserting is the relation
--- between the two -- every provider the settings editor offers has a glyph of its
--- own -- and that only holds if the list comes from the manifest itself.
+-- Read provider IDs from the manifest to detect missing glyphs and dashboard links.
 local manifest = read("plugin.toml")
 local vendorSetting = manifest:match('key = "vendor".-\n%s*\n') or manifest:match('key = "vendor".*')
 local offered = {}
@@ -186,7 +182,6 @@ end
 assert(shared.providerGlyph("anthropic@gmail") == shared.providerGlyph("anthropic"),
     "an account should inherit the provider's glyph")
 assert(shared.providerGlyph("unknown") == "brain", "an unknown provider falls back")
-
 
 local intervalBody = assert(read("service.luau"):match("local function intervalMs%(%)\n(.-)\nend"))
 for _, case in ipairs({

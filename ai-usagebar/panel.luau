@@ -1,6 +1,4 @@
 --!nonstrict
--- Account overview and expanded details. Details render `sections[]`, the CLI's
--- lossless view, including credit blocks and text absent from `metrics[]`.
 
 local report = nil
 local polling = false
@@ -47,24 +45,10 @@ local function percentText(metric)
     return text
 end
 
--- The plan each provider last reported on. A plan carries the limits every
--- percentage is measured against, so a reading taken under the old one says
--- nothing about the new one.
+-- Keep the last healthy plan so failed readings can detect a changed allowance.
 local lastPlan = {}
 
--- A vendor the user never set up is not listed. The CLI prefixes every such
--- message with `credentials error:`, but that bucket also holds providers that
--- are set up and merely unreachable, so the row is dropped only when the CLI
--- says there is no key at all.
-local function configured(entry)
-    if entry.status ~= "error" then return true end
-    local message = tostring(entry.error or ""):lower()
-    return not (message:find("^credentials error:") and message:find("no api key", 1, true))
-end
-
--- ── Detail line parsing ───────────────────────────────────────────────────────
--- "Resets in 1h 58m · 60% elapsed · 30pts ahead". The reset half is already in
--- `reset_at`; what is left is the pace, and some details carry no reset at all.
+-- Reset and regeneration metadata already have dedicated rows.
 local function plainDetail(detail)
     local head = tostring(detail or ""):match("^[^·]*") or ""
     head = noctalia.string.trim(head)
@@ -73,25 +57,15 @@ local function plainDetail(detail)
     return head
 end
 
--- ── Entry selection ───────────────────────────────────────────────────────────
-
 local visibleEntries = nil
 local function entries()
     if visibleEntries == nil then visibleEntries = shared.entries(report) end
     return visibleEntries
 end
 
-local function configuredEntries()
-    local list = {}
-    for _, entry in ipairs(entries()) do
-        if configured(entry) then list[#list + 1] = entry end
-    end
-    return list
-end
-
 local function currentEntry()
     local wanted = noctalia.state.get("selected")
-    local list = configuredEntries()
+    local list = entries()
     for _, entry in ipairs(list) do
         if entry.id == wanted then return entry end
     end
@@ -105,8 +79,6 @@ local function updatedText(entry)
     if minutes < 1 then return noctalia.tr("ui.updated_now") end
     return noctalia.tr("ui.updated_ago", { minutes = minutes })
 end
-
--- ── Cards ─────────────────────────────────────────────────────────────────────
 
 local function severityWord(section)
     local severity = tostring(section and section.severity or "")
@@ -144,8 +116,6 @@ local function windowTiming(section, estimatePace)
     return paceText, paceWord, elapsed, timePercent, timeTooltip
 end
 
--- One reading, without the card around it. `title` names it: the metric's own
--- label, or the window's name inside a model card.
 local function metricRows(section, title, estimatePace)
     local percent = shared.displayPercent(section, displayMode())
     local tint = severityRole(section, "on_surface")
@@ -163,7 +133,6 @@ local function metricRows(section, title, estimatePace)
 
     local displayTitle = tostring(title or "")
 
-    -- Title on the left; severity and percentage on the right.
     local rightMeta = {}
     local word = severityWord(section)
     if word ~= nil then
@@ -187,7 +156,6 @@ local function metricRows(section, title, estimatePace)
         ui.row({ gap = 5, align = "center", justify = "end" }, rightMeta),
     })
 
-    -- Usage bar.
     local progressBar = percent ~= nil and ui.progress({
         progress = ratio(percent),
         fill = fill,
@@ -196,7 +164,6 @@ local function metricRows(section, title, estimatePace)
         height = 5,
     })
 
-    -- Reset on the left, pace on the right.
     local bottomRowElements = {}
     if resetStr ~= "" then
         bottomRowElements[#bottomRowElements + 1] = ui.row({ gap = 4, align = "center", tooltip = clock ~= "" and clock or nil }, {
@@ -358,7 +325,6 @@ local function blockCard(section)
     local lines = type(section.body) == "table" and section.body or {}
     for _, line in ipairs(lines) do
         local text = noctalia.string.trim(tostring(line))
-        -- A bare "balance:" would read as a row that failed to render.
         if text:find(":$") then text = text .. " —" end
         local kind, expiry = text:match("^(.-)%s+·%s+(.+)$")
         if isResetCredits and kind and expiry then
@@ -380,9 +346,6 @@ local function blockCard(section)
         isUnavailable and "error/0.18" or nil), body)
 end
 
--- A `text` section the CLI uses for a warning. The `credentials error:` prefix
--- and the repeated provider name are the CLI talking to a log, not to a panel
--- that already names the provider in its title.
 local function noteCard(text, failureLabel)
     local clean = noctalia.string.trim(tostring(text or ""))
     clean = clean:gsub("^[Cc]redentials error:%s*", "")
@@ -407,8 +370,6 @@ local function noteCard(text, failureLabel)
     })
 end
 
--- `updatedText` heads a live report ("Updated 3 min ago"); a record is dated, not
--- updated, and reads wrong with that word in front of it.
 local function recordAge(entry)
     local at = parseIso(entry and entry.fetched_at)
     if at == nil then return noctalia.tr("ui.last_reading_now") end
@@ -422,9 +383,6 @@ local function isGeminiPool(section, label)
         and (label == "Gemini" or label:match("^Gemini%s") ~= nil)
 end
 
--- Every reading a provider sent, grouped into the subjects it is read by:
--- Windowed reports group by model; other reports keep their readings in one
--- provider card. The card and the record share this grouping.
 local function groupReadings(items, windowed, entry)
     local order, byName, pools = {}, {}, {}
     local antigravity = windowed and entry ~= nil and shared.baseProvider(entry.id) == "antigravity"
@@ -449,7 +407,7 @@ local function groupReadings(items, windowed, entry)
             }
         end
     end
-    -- Shared windows lead the family card even if the CLI sends a model pool first.
+    -- Shared quotas precede model pools within each family.
     for name, readings in pairs(pools) do
         for _, reading in ipairs(readings) do
             byName[name][#byName[name] + 1] = reading
@@ -458,8 +416,7 @@ local function groupReadings(items, windowed, entry)
     return order, byName
 end
 
--- While a provider is down its numbers record when it was last read, so they
--- are set in text rather than drawn as bars a glance would read as live.
+-- Historical readings use text because gauges imply current data.
 local function recordCard(entry, items, windowed)
     local order, byName = groupReadings(items, windowed, entry)
     if #order == 0 then return nil end
@@ -496,12 +453,7 @@ local function recordCard(entry, items, windowed)
     return ui.column(CARD, body)
 end
 
--- Everything in a report that is not a reading: credit blocks, headings,
--- warnings, free text. A provider that is down loses its gauges, not the rest of
--- what the CLI said, so both passes draw these the same way. `warned` says the
--- warning already stands at the top, so it is not said twice.
--- A credits block with zero balance and no usage is skipped: showing an empty
--- card for a user who does not purchase or use credits is noise.
+-- Hide credit blocks only when they have no positive balance or usage.
 local function isEmptyCredits(section)
     if section.type ~= "block" then return false end
     local label = tostring(section.label or ""):lower()
@@ -579,14 +531,12 @@ local function otherCard(section, warned)
         })
     end
 
-    -- Keep schema additions visible instead of silently losing report data.
+    -- Keep unknown section types visible for newer CLI reports.
     return ui.label({
         text = tostring(section.value or section.label or section.type or "—"),
         fontSize = 11, color = "on_surface/0.8",
     })
 end
-
--- ── Provider list ─────────────────────────────────────────────────────────────
 
 local MAX_VISIBLE_TABS = 10
 
@@ -678,8 +628,6 @@ local function providerRow(entry, selected, compact, sizing)
     }, children)
 end
 
--- ── Render ────────────────────────────────────────────────────────────────────
-
 local function openUrl(url)
     if type(url) == "string" and url:match("^https://[%w%.%-/_]+$") ~= nil
         and type(noctalia.runAsync) == "function" then
@@ -687,7 +635,6 @@ local function openUrl(url)
     end
 end
 
--- The CLI's own words come last and smallest, where a bug report can quote them.
 local function errorBlock()
     local key = "ui.error." .. failure.code
     local children = {
@@ -729,7 +676,6 @@ local function errorBlock()
     return ui.column({ gap = 8, padding = 12, radius = 14,
                        fill = "error/0.06", border = "error/0.12", borderWidth = 1 }, children)
 end
-
 
 local function copySummary(entry)
     if entry == nil then return end
@@ -893,9 +839,6 @@ local function detailPane(entry)
     local cards = {}
     local sections = entry ~= nil and type(entry.sections) == "table" and entry.sections or {}
 
-    -- Pass one: pair every reading with the heading over it, and drop the padding
-    -- the CLI puts between sections -- the column sets its own gap, and a spacer
-    -- left by a consumed heading would double it.
     local windowed = false
     local heading = ""
     local items = {}
@@ -911,9 +854,7 @@ local function detailPane(entry)
         end
     end
 
-    -- A provider that is down draws no gauges: a bar reads as a live reading, and
-    -- nothing is reading. The warning takes their place, and the last numbers
-    -- follow as a record, unless a plan change made them meaningless.
+    -- Keep the last healthy plan during an outage.
     local warning = entry ~= nil and providerWarning(entry) or ""
     if warning ~= "" then
         local failureLabel = readFailure(entry) and noctalia.tr("ui.error.failed") or nil
@@ -921,8 +862,7 @@ local function detailPane(entry)
         local id = tostring(entry.id or "")
         local previous = lastPlan[id]
         local current = tostring(entry.plan or "")
-        -- Only a plan the CLI names on both sides is evidence of a change: an
-        -- entry that fell over and stopped naming one says nothing.
+        -- A plan change requires a nonempty plan name in both reports.
         if previous ~= nil and previous ~= "" and current ~= "" and previous ~= current then
             cards[#cards + 1] = ui.label({ text = noctalia.tr("ui.plan_changed"), fontSize = 11,
                                            color = "on_surface/0.8", maxLines = 2 })
@@ -931,7 +871,6 @@ local function detailPane(entry)
             if record ~= nil then cards[#cards + 1] = record end
         end
     else
-        -- Pass two: every reading a provider sends, in the cards it is read by.
         local order, byName = groupReadings(items, windowed, entry)
         for _, name in ipairs(order) do
             local cardName = name
@@ -953,8 +892,6 @@ local function detailPane(entry)
         end
     end
 
-    -- The rest is the same either way: losing the gauges is no reason to lose
-    -- what else the CLI said.
     for _, item in ipairs(items) do
         if item.section.type ~= "metric" then
             local card = otherCard(item.section, warning ~= "")
@@ -962,7 +899,6 @@ local function detailPane(entry)
         end
     end
 
-    -- Keep the same card width in both modes and the provider header fixed above.
     if #cards > 0 then
         children[#children + 1] = ui.scroll({ gap = 8,
             paddingV = 2, align = "stretch", flexGrow = 1,
@@ -979,7 +915,6 @@ local function detailPane(entry)
     return ui.column({ gap = 6, paddingH = 0, paddingV = 0, flexGrow = 1,
                        align = "stretch" }, children)
 end
-
 
 local function requestCatalog()
     noctalia.state.set("command", { action = "catalog", at = noctalia.nowMs() })
@@ -1001,7 +936,6 @@ local function setupButton(iconOnly)
         end,
     })
 end
-
 
 local function recovery(entry, cause, missingCredential)
     local text = cause:lower()
@@ -1032,7 +966,6 @@ end
 
 local function setupPane()
     local expandedFound = false
-    -- Technical causes expand inside the scrolling diagnostics, away from controls.
     local function diagnosticCard(name, cause, guidance, details, identity)
         local key = tostring(identity or "global") .. "\0" .. name .. "\0" .. cause .. "\0" .. tostring(details or "")
         local expanded = details ~= nil and expandedDiagnosticKey == key
@@ -1162,7 +1095,6 @@ local function closeButton()
         onClick = function() panel.close() end })
 end
 
--- Compact rows use the same direction, severity and resets as account details.
 local function overviewMetricNode(metric, label)
     local text = shared.metricText(metric, displayMode())
     local left = shared.countdown(metric)
@@ -1299,7 +1231,7 @@ local function overviewCard(entry)
             + (not isAntigravity and count > 3 and 16 or 0)
 end
 
--- Reserve native frame/padding space inside the manifest's 640px maximum.
+-- Leave room for the native frame within the manifest height limit.
 local MAX_VIEWPORT_HEIGHT = 608
 
 local function renderOverview(candidates)
@@ -1362,7 +1294,6 @@ local function renderOverview(candidates)
     }))
 end
 
--- Calibrate the viewport to the data; scrolling remains the overflow safety net.
 local function detailHeight(entry)
     local height = 195
     local sections = type(entry) == "table" and type(entry.sections) == "table" and entry.sections or {}
@@ -1422,11 +1353,7 @@ function render()
         return
     end
     local entry = currentEntry()
-    -- Without a visible reading, show the failure rather than implying a cache.
     if failure.code ~= "" and entry == nil then
-        -- The panel keeps its manifest size, and a failure has nowhere near
-        -- 720x400 to say. Bounded and centred, the empty surround reads as
-        -- composition rather than a half-drawn frame.
         panel.render(ui.column({ key = "error", height = 320, flexGrow = 1, padding = 14, align = "center", justify = "center" }, {
             ui.column({ gap = 10, width = 320 }, {
                 ui.row({ gap = 8, align = "center" }, {
@@ -1441,7 +1368,7 @@ function render()
         return
     end
 
-    local candidates = configuredEntries()
+    local candidates = entries()
 
     if showOverview and #candidates ~= 1 then renderOverview(candidates); return end
     if #candidates == 1 then showOverview = false end
@@ -1580,7 +1507,7 @@ function render()
         footer = ui.row({ key = "meta-row", gap = 4, paddingH = 4, align = "center" }, providerMeta)
     end
 
-    -- Distinct screens must not reuse controls with different retained layout props.
+    -- Use different root keys because native controls retain layout properties.
     panel.render(ui.column({ key = "usage", height = detailHeight(entry), gap = 6, paddingH = 10, paddingV = 8, flexGrow = 1, align = "stretch" }, {
         ui.column({ gap = 10, paddingH = 4 }, topChildren),
         ui.separator({ orientation = "horizontal", color = "outline_variant", opacity = 0.15 }),
@@ -1593,15 +1520,11 @@ function render()
     }))
 end
 
--- ── Wiring ────────────────────────────────────────────────────────────────────
-
--- Rebuilt from the report rather than added to, so the map holds one key per
--- provider on screen instead of every id the panel has seen since it opened.
 local function rememberPlans()
     local seen = {}
     hasTimeData = false
     local function timed(value)
-        if type(value) ~= "table" then return end
+        if hasTimeData or type(value) ~= "table" then return end
         if parseIso(value.fetched_at) ~= nil or parseIso(value.reset_at) ~= nil then hasTimeData = true end
     end
     for _, entry in ipairs(entries()) do
@@ -1610,8 +1533,7 @@ local function rememberPlans()
             for _, metric in ipairs(type(entry.metrics) == "table" and entry.metrics or {}) do timed(metric) end
             for _, section in ipairs(type(entry.sections) == "table" and entry.sections or {}) do timed(section) end
             local id = tostring(entry.id or "")
-            -- A provider that is down is serving what it cached, so the plan to
-            -- keep is the one it last reported for real.
+            -- Keep the last healthy plan during an outage.
             if unavailable(entry) then
                 seen[id] = lastPlan[id]
             else
@@ -1636,16 +1558,20 @@ noctalia.state.watch("report", function(value)
 end)
 
 noctalia.state.watch("error", function(value)
-    failure = asFailure(value)
+    local nextFailure = asFailure(value)
+    if nextFailure.code == failure.code and nextFailure.detail == failure.detail then return end
+    failure = nextFailure
     render()
 end)
 
 noctalia.state.watch("polling", function(value)
+    if polling == (value == true) then return end
     polling = value == true
     render()
 end)
 
 noctalia.state.watch("refresh_queued", function(value)
+    if refreshQueued == (value == true) then return end
     refreshQueued = value == true
     render()
 end)
@@ -1656,11 +1582,13 @@ noctalia.state.watch("catalog", function(value)
 end)
 
 noctalia.state.watch("catalog_loading", function(value)
+    if catalogLoading == (value == true) then return end
     catalogLoading = value == true
     if showSetup then render() end
 end)
 
 noctalia.state.watch("catalog_error", function(value)
+    if catalogError == (value == true) then return end
     catalogError = value == true
     if showSetup then render() end
 end)
@@ -1682,8 +1610,6 @@ function onOpen(context)
     if not showSetup and not showOverview and type(context) == "string" and context ~= "" then
         noctalia.state.set("selected", context)
     end
-    -- Every open asks for fresh numbers. The CLI answers from its cache when it
-    -- has one, and the poller drops requests that arrive too close together.
     if showSetup then requestCatalog() else requestRefresh() end
     report = noctalia.state.get("report")
     visibleEntries = nil
@@ -1691,11 +1617,9 @@ function onOpen(context)
     failure = asFailure(noctalia.state.get("error"))
     polling = noctalia.state.get("polling") == true
     refreshQueued = noctalia.state.get("refresh_queued") == true
-    -- Countdowns tick locally; the CLI is only woken by the poller's interval.
     render()
 end
 
--- Panel second tick, for the countdowns.
 function update()
     if isOpen and not showSetup and hasTimeData then render() end
 end
@@ -1718,7 +1642,7 @@ function onKey(chord, pressed)
     local lower = tostring(chord or ""):lower()
     if lower == "escape" then
         if type(panel.close) == "function" then panel.close() end
-    elseif lower == "o" and #configuredEntries() > 1 then
+    elseif lower == "o" and #entries() > 1 then
         showSetup = false
         hoveredAccount, overviewSelection, hoveredTab = nil, nil, nil
         showOverview = true
@@ -1729,7 +1653,7 @@ function onKey(chord, pressed)
     elseif lower == "r" then
         if showSetup then refreshDiagnostics() else requestRefresh() end
     elseif not showSetup and (lower == "up" or lower == "down" or lower == "left" or lower == "right") then
-        local list = configuredEntries()
+        local list = entries()
         local currentIndex = 1
         local current = currentEntry()
         for index, candidate in ipairs(list) do

@@ -260,9 +260,7 @@ local rejectedLabels = labels(loadPanel(rejectedProvider))
 assert(not has(rejectedLabels, "Claude"),
        "a terminal provider should leave the panel immediately")
 
--- Antigravity reports each model once per window, under "Session"/"Weekly"
--- headings the CLI sends as text sections with no value. Claude and Codex send
--- neither.
+-- Antigravity groups each model's session and weekly readings in one card.
 local WINDOWS = {
     { type = "spacer" },
     { type = "text", label = "Session", value = "" },
@@ -289,9 +287,7 @@ local function withSections(sections, plan)
         plan = plan or "Google AI Pro",
         status = "ready",
         metrics = {},
-        -- Dated well in the past: the header only dates a report it has a stamp
-        -- for, so leaving this out would let the header's own assertions pass by
-        -- never drawing the line they are about.
+        -- A dated report keeps its original update time after refresh failure.
         fetched_at = "2020-01-01T00:00:00Z",
         sections = copy,
     }
@@ -1029,7 +1025,6 @@ assert(balanceMeta ~= nil and has(labels(balanceMeta), "$5.00")
     and not has(labels(balanceTree), "ui.waiting"),
        "a healthy balance-only report must show its balance rather than waiting for quota metrics")
 
-
 local function clickButton(tree, key)
     for _, row in ipairs(collect(tree, "row")) do
         if row.props.key == "overview-tab" and key == "ui.overview" then row.props.onClick(); return end
@@ -1123,9 +1118,7 @@ setupHost.publishState("catalog_loading", true)
 assert(has(labels(setupHost.tree()), "ui.setup_loading"), "catalog acquisition must expose loading state")
 
 do
--- Noctalia matches controls by (type, key) and retains omitted layout props.
--- Exercise the same reuse rule: a growing diagnostics pane must never become
--- the usage header when returning from diagnostics.
+-- Native controls retain layout props; different screens need different root keys.
 local function reconcileLayout(previous, desired)
     local reusable = previous and previous.kind == desired.kind
         and previous.key == desired.props.key
@@ -1174,7 +1167,6 @@ assert(#collect(quotaHost.tree(), "progress") == 0, "setup failures must not exp
 clickButton(quotaHost.tree(), "ui.back_to_usage")
 assert(has(labels(quotaHost.tree()), "42%"), "closing setup must preserve quota cards")
 assert(quotaHost.values.selected == "openai", "setup must preserve selected quota tab")
-
 
 local remainingEntry = provider("openai", "Codex", 70)
 remainingEntry.metrics[1].value = "7 of 10"
@@ -1678,7 +1670,6 @@ assert(has(labels(host.tree()), "HTTP 403: authentication rejected"),
     "Diagnostics must retain the status code supplied separately from its message")
 end
 
-
 -- One account goes straight to details and has no overview button.
 do
 local _, _, runtime, _, _, _, host = loadPanel(provider("openai", "Codex", 42))
@@ -2007,7 +1998,6 @@ assert(detailTree.props.height >= 320 and detailTree.props.height <= 345,
     "detail height must fit two windowed metrics without dead space or clipping")
 end
 
-
 -- Copied cached data retains its timestamp and stale state outside the panel.
 do
 for _, failed in ipairs({false, true}) do
@@ -2072,4 +2062,15 @@ runtime.onOpen("antigravity")
 assert(host.priorityCalls()-before==1,"multiple model cards must project priorities only once per render")
 end
 
+-- Repeated state values do not change the visible UI.
+do
+    local _,_,_,_,_,_,host = loadPanel(timedEntry(""))
+    local before = host.renders()
+    host.publishState("error", {code="",detail=""})
+    host.publishState("polling", false)
+    host.publishState("refresh_queued", false)
+    assert(host.renders() == before, "unchanged state must not rebuild the panel")
+    host.publishState("polling", true)
+    assert(host.renders() == before + 1, "changed state must still rebuild the panel")
+end
 io.write("ok: panel degrades safely, sorts usage, and removes unavailable providers\n")

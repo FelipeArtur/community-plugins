@@ -20,11 +20,10 @@ It does not call provider APIs or read credential files.
 
 ## Requirements
 
-Install `ai-usagebar` on `PATH`. The plugin runs it by name and has no separate
-path setting. It ships as `ai-usagebar-bin` on the AUR, and as release
-tarballs on the project's GitHub Releases page. Configure your providers once in
-`~/.config/ai-usagebar/config.toml`; the CLI manages credentials and provider
-connections.
+Install `ai-usagebar` and `xdg-open` on `PATH`. The CLI is available as
+`ai-usagebar-bin` on the AUR and as release tarballs on its GitHub Releases page.
+Configure providers in `~/.config/ai-usagebar/config.toml`; the CLI manages
+credentials and connections. The plugin runs it by name, with no path setting.
 
 The plugin accepts the optional fields through ai-usagebar 1.52.0, including
 Antigravity model pools and Synthetic refill metadata. Older CLI reports remain supported; a
@@ -34,28 +33,24 @@ budgets without a fixed duration do not get an elapsed-time gauge. Since 1.40.1,
 may run `agy -p "/quota" --output-format json` when `agy` is installed to read
 Antigravity quotas. The plugin does not start or configure `agy` itself.
 
-The CLI sends quota notifications according to its own settings. The plugin
-adds no alerts or extra thresholds. To
-disable them, add this to `~/.config/ai-usagebar/config.toml`:
+The CLI controls quota notifications; the plugin adds no alerts or thresholds.
+To disable CLI notifications, add this to `~/.config/ai-usagebar/config.toml`:
 
 ```toml
 [notifications]
 enabled = false
 ```
 
-When the CLI is missing, the panel displays its project address and can open it
-with `xdg-open`. The same command opens provider dashboards from the panel.
-Install `xdg-open` alongside `ai-usagebar`.
+If the CLI is missing, the panel shows its project address and an install link.
+`xdg-open` opens that link and provider dashboards.
 
 The plugin requires plugin API 43 for the current Noctalia palette roles,
 container tooltips and shared modules.
 It will not install on an older shell. Plugin version 1.1.0 remains available for API 9.
 
-The main readings and provider icons follow the shell's typography and bar scale.
-Text also follows the configured font family, weight and font scale. Countdown and
-pace remain smaller secondary readings. Provider and model marks use a consistent
-16px glyph in an 18px slot. On the bar, the reset clock and countdown appear only
-when a window is near 100% (`>= 90%`) or at its limit, keeping normal usage compact.
+Readings follow the shell's font family, weight, scale and palette. Countdown
+and pace use smaller text. Provider and model glyphs occupy an 18px slot at 16px.
+The bar shows a reset clock and countdown at `>= 90%` usage or critical severity.
 
 ## Usage
 
@@ -64,11 +59,10 @@ one provider's headline reading beside its icon. Readings use the bar's text
 color, the theme's `secondary` color for high usage, and `error` for critical
 usage. Icons keep their normal color unless a read fails.
 
-A provider that reports a balance instead of a quota (DeepSeek, Kilo, Novita,
-Moonshot, and Nous top-up credits) has no percentage to draw: the capsule prints
-that balance where a quota vendor prints its percentage. When the CLI selects a
-monetary value as the headline, the capsule keeps that amount even if a supporting
-percentage is available. Used/remaining changes quota readings, not money.
+Balance-only providers (DeepSeek, Kilo, Novita, Moonshot and Nous top-up credits)
+show their balance in place of a percentage. When the CLI selects a monetary
+headline, the capsule keeps it even if a supporting percentage exists.
+Used/remaining changes quota readings, not money.
 
 `Automatic` selects by headline severity, then usage. Raise `provider_limit` to
 show more providers; limits above one also show `+N` for providers that do not
@@ -125,22 +119,21 @@ start = [ "clock", "ai_usage" ]
 Scroll over an automatic capsule to cycle through providers in its filter.
 A pinned provider does not cycle.
 
-The script handles left click; the shell opens settings on middle click.
-Right click is a gesture binding in the widget settings, where you can assign
-another action or choose `none`.
+The shell handles middle click. Right click is configurable in the widget's
+gesture settings, including `none`; left click selects the displayed account.
 
 With multiple accounts, a direct panel open starts with **All accounts**: a scrolling overview
 with up to four named account cards per page. Previous/next controls and the
 visible range keep every account reachable. Each card previews up to three
 reported quota windows (or all reported windows and model pools for Antigravity),
 or its balance, and shows reading age and stale status.
-Extra windows are identified rather than silently dropped.
+Cards identify additional windows available in the detail view.
 
 Click a card to see its windows, models, credits and optional priorities.
 **All accounts** returns to the overview without changing the CLI's active
 account. With one account, the panel opens directly in its details.
 
-The detail tabs identify the selected account. Up to five account tabs remain
+The detail tabs identify the selected account. Up to ten account tabs remain
 visible; previous/next controls handle longer lists. Compact tabs
 reveal full names on hover. Session and weekly limits share a card; Antigravity
 has a separate card for each model. Each window shows its quota bar, a short
@@ -159,19 +152,20 @@ Hover a pill for its full status. Exhausted quotas also show their reset countdo
 Read failures show the last known state. The panel displays quota readings,
 not agent process health.
 
-The header stays fixed while reports scroll. The reading viewport adapts to the
-amount of data within a 640px panel maximum; scrolling keeps long reports
-accessible. Cards reserve space for the scrollbar so their width stays the same
-between providers.
+The header stays fixed while the report scrolls within a 640px panel maximum.
+The viewport adapts to the report; cards reserve scrollbar space to keep their
+width consistent between providers.
 
-Opening the panel requests fresh data. The header keeps refresh and close within
-reach, alongside diagnostics and settings. The account footer offers Copy summary
-and the provider dashboard. Copied summaries retain the reading timestamp when
-available and identify stale data or a failed refresh. Both Antigravity model
-groups share the same service link. Click outside, click the widget again or press Escape to close
-the panel. Press R to refresh usage, or both usage and the catalog while Diagnostics is open.
-Arrow keys select accounts outside Diagnostics. In the overview they reveal the
-selected card; Enter opens its detail. Press O to return to All accounts.
+Opening the panel requests fresh data. Its header has refresh, diagnostics,
+settings and close actions. The account footer has Copy summary and the provider
+dashboard; both Antigravity model groups share the same dashboard link. Copied
+summaries include the reading timestamp when available and identify stale data
+or a failed refresh.
+
+Click outside, click the widget again or press Escape to close. R refreshes usage
+and, while Diagnostics is open, the catalog. Arrow keys select accounts outside
+Diagnostics and reveal the selected overview card. Enter opens its detail;
+O returns to All accounts.
 
 The list contains providers with usable readings and parser failures. A default
 provider reporting no API key is hidden because the CLI does not distinguish
@@ -181,8 +175,9 @@ returns automatically after a healthy read. If the CLI instead supplies a dated,
 ready cache, its last quota or balance stays visible as stale, including after
 a rejected API-key request. Diagnostics retains the reported failure and recovery guidance.
 
-An empty report shows a message and a direct Diagnostics action. A failed refresh
-without a visible reading shows the error and retry action instead of a stale-data notice.
+An empty report offers Diagnostics. A failed refresh with no visible reading
+shows its error and a retry action. Whole-report failures keep the previous list
+and mark its readings as old.
 
 Model-specific Gemini pools, such as
 Gemini 4 Argon, appear inside the Gemini card with their own name, reset and usage. They do not add a separate bar reading.
@@ -217,10 +212,6 @@ instead of a full reset. Countdown values tick locally from `reset_at`.
 Droid and DeepRelay use the same report contract; selecting them does not enable
 or authenticate them in the CLI.
 
-A whole-report failure is different: it cannot identify one broken provider,
-so it keeps the last list and marks those readings as old instead of blanking
-the panel during a network interruption.
-
 To open the panel from a terminal:
 
 ```sh
@@ -228,8 +219,6 @@ noctalia msg panel-toggle felipeartur/ai-usagebar:panel
 ```
 
 ## Priorities
-
-![Model quota card with account priorities, using example data](images/priorities.png)
 
 Turn on **Show priorities** in the plugin settings to show the estimates inside
 each existing model card, alongside its quota windows. The service then runs
@@ -242,10 +231,9 @@ is marked separately. For providers that group several models in one account,
 the section is labelled **Account priorities** because the CLI supplies an
 account estimate. It does not calculate a separate projection for each model.
 
-The ordinary provider tabs, refresh action and keyboard navigation remain in
-place. Old or expired suggestions are labelled and need a fresh report before
-an account can be suggested again. The bar keeps its selection by severity and
-usage.
+Priorities preserve the existing tabs, refresh action and keyboard navigation.
+Old or expired suggestions need a fresh report before they can be recommended
+again. The bar continues to select by severity and usage.
 
 While enabled, the CLI records a small local history of quota percentages and
 timestamps. Turning the option off hides the embedded details and stops
@@ -349,11 +337,10 @@ Tooltips use the shell's native appearance, timing and position. They do not
 capture pointer clicks or keyboard focus. Panel tips stay on small controls and
 labels; long technical details require an explicit click inside Diagnostics.
 
-- One process, `ai-usagebar usage --json`, spawned by a single headless service
-  on the configured interval, plus on demand from a right click, from opening
-  the panel, or from the IPC event above. Capsules and the panel are subscribers
-  of plugin state, so a second monitor or a second capsule costs no extra
-  process. Enabling priorities adds `--priorities` to that same process.
+- A single service runs `ai-usagebar usage --json` at the configured interval
+  and on demand. Additional capsules and monitors share its state and add no
+  processes. Priorities adds `--priorities` to the same command.
+
 - Diagnostics adds a separate `ai-usagebar vendors --json` process on demand,
   with a five-second timeout and one query in flight. It contacts no provider
   endpoint. The CLI may enforce restrictive permissions on its own configuration
@@ -363,9 +350,9 @@ labels; long technical details require an explicit click inside Diagnostics.
 - The plugin makes no network calls and writes no files of its own. Everything
   it knows arrives on those commands' stdout. Catalog state retains only provider
   names, IDs and configuration flags, without login commands or environment fields.
-- A failed whole-report read keeps the previous report and marks it as stale.
-  Without a previous report, the panel shows the failure and its scrubbed
-  diagnostic. Raw HTTP details stay out of the reading cards.
+- Without a previous reading, a failed refresh shows a scrubbed diagnostic.
+  Raw HTTP details stay out of reading cards.
+
 - CLI documents are limited to 1 MiB, 32 structural levels and 20,000 value nodes
   before scrubbing or publication. Usage reports support up to 128 accounts. The byte limit applies before JSON decoding;
   structural limits apply after decoding. Rejected reports retain the previous
@@ -389,9 +376,8 @@ TZ=America/New_York lua tests/shared_test.lua
 lua tests/catalog_test.lua
 ```
 
-The suites cover secret redaction and its callback CPU budget, refresh scheduling,
+The suites cover secret redaction and limits on pattern processing, refresh scheduling,
 account selection, bar and panel rendering, optional priorities, timestamps and
 on-demand diagnostics, multi-account overview navigation and excessive reports.
-They use synthetic reports; they do not read credentials
-or call provider APIs. UI trees are checked in a test host, without rendering the
-native shell.
+They use synthetic reports, read no credentials and call no provider APIs.
+UI trees are checked in a test host; these tests do not render the native shell.

@@ -1,13 +1,8 @@
 --!nonstrict
--- Bar capsule. Draws what the poller published: one provider, or the busiest few
--- when `provider_limit` is raised. Settings are per-instance, so a second capsule
--- can follow a second provider.
 
 local vendor = tostring(noctalia.getConfig("vendor") or "auto")
 local account = noctalia.string.trim(tostring(noctalia.getConfig("account") or ""))
 local extras = tostring(noctalia.getConfig("extras") or "countdown")
--- Named after the core `sysmon` widget's own keys, so a reading in this capsule
--- is configured the same way as the CPU one beside it.
 local visualization = tostring(noctalia.getConfig("visualization") or "gauge")
 local showValue = noctalia.getConfig("show_value") ~= false
 local showGlyph = noctalia.getConfig("show_glyph") ~= false
@@ -37,8 +32,6 @@ local failure = NO_FAILURE
 local scrollOffset = 0
 local scrollTargetId = nil
 
--- ── Report helpers ────────────────────────────────────────────────────────────
-
 local visibleEntries = nil
 local readyCache = nil
 local barEntries = {}
@@ -66,7 +59,7 @@ local function entries()
     return filtered
 end
 
--- Model pools stay in the panel and tooltip; the bar follows shared family quotas.
+-- The bar follows shared quotas; model pools remain in the tooltip and panel.
 local function barEntry(entry)
     if baseProvider(entry.id) ~= "antigravity" then return entry end
     if barEntries[entry] ~= nil then return barEntries[entry] end
@@ -103,16 +96,12 @@ local function readyEntries()
     if readyCache ~= nil then return readyCache end
     local ready = {}
     for _, entry in ipairs(entries()) do
-        -- A provider whose service is down drops out on the first report that
-        -- says so, rather than sitting there with a frozen reading. Not counted
-        -- as hidden either: hidden means the panel has more to show.
         if (entry.status ~= "error" and not unavailable(entry)) or shared.readFailure(entry) then
             ready[#ready + 1] = entry
         end
     end
     local primary = type(report) == "table" and report.primary or nil
-    -- The CLI names its primary either as a provider or as one of its accounts,
-    -- so an entry answers to the whole id and to the part before the "@".
+    -- The CLI primary may identify a provider or a named account.
     local function isPrimary(entry)
         return primary ~= nil
             and (tostring(entry.id) == primary or baseProvider(entry.id) == primary)
@@ -133,16 +122,11 @@ local function readyEntries()
     return ready
 end
 
--- A pinned vendor shows only itself. "auto" ranks by severity then percentage,
--- so the provider closest to running out is the one on the bar. `primary` breaks
--- ties.
 local function shown()
-    local all = entries()
     if vendor ~= "auto" then
+        local all = entries()
         local wanted = wantedEntryId()
         for _, entry in ipairs(all) do
-            -- A pinned provider that stopped reporting leaves the capsule empty
-            -- rather than holding a number nothing is refreshing.
             if entry.id == wanted then
                 if unavailable(entry) and not shared.readFailure(entry) then return {}, 0 end
                 return { entry }, 0
@@ -182,8 +166,6 @@ local function shown()
     return picked, #ready - #picked
 end
 
--- The pinned entry when the report carries it and its source is down. `shown()`
--- withholds its numbers; the tooltip is still the place that says why.
 local function pinnedDown()
     if vendor == "auto" then return nil end
     local wanted = wantedEntryId()
@@ -194,21 +176,15 @@ local function pinnedDown()
     return nil
 end
 
--- `calm` is the colour when the CLI has raised nothing, and every colour when
--- the tint is switched off.
 local function severityRole(metric, calm)
     if not colorByUsage then return calm end
     return shared.severityRole(metric, calm)
 end
 
--- A capsule pinned to a named account keeps the account in its name: two
--- capsules on two accounts are the same product, and the suffix is what tells
--- them apart. Fixed for that capsule, so it costs no width between reads.
 local function shortName(entry)
     local name = tostring(entry.display_name or entry.name or entry.id or "")
     if vendor ~= "auto" and account ~= "" then return name end
-    -- Anywhere else it is the panel's business: under "auto" a name that gains
-    -- an account on one read and loses it on the next would resize the capsule.
+    -- Hide automatic account suffixes to avoid resizing the capsule between polls.
     return (name:gsub("%s*·.*$", ""))
 end
 
@@ -219,15 +195,11 @@ local function pinnedAccountLabel(entry)
     return noctalia.string.trim(suffix ~= nil and suffix ~= "" and suffix or account)
 end
 
--- ── Rendering ─────────────────────────────────────────────────────────────────
-
 local function metricFill(metric)
     if colorByUsage and isCritical(metric) then return "error" end
     return severityRole(metric, "primary")
 end
 
--- Upper and bigger bar (height 6, radius 3): 5h limit (session window)
--- Lower and thinner bar (height 3, radius 2): weekly limit (7-day rate limit)
 local function bars(mShort, mWeekly, width)
     if mShort == nil and mWeekly == nil then return nil end
 
@@ -239,7 +211,6 @@ local function bars(mShort, mWeekly, width)
     local fShort = mShort and metricFill(mShort) or "primary"
     local fWeekly = mWeekly and metricFill(mWeekly) or "primary"
 
-    -- Upper / bigger bar (height 6): 5h limit (or the single available metric)
     local topProgress = pShort ~= nil and pShort or (pWeekly or 0)
     local topFill = pShort ~= nil and fShort or fWeekly
 
@@ -254,7 +225,6 @@ local function bars(mShort, mWeekly, width)
         }),
     }
 
-    -- Lower / thinner bar (height 3): weekly limit
     if pWeekly ~= nil and pShort ~= nil then
         stack[#stack + 1] = ui.progress({
             progress = ratio(pWeekly),
@@ -269,8 +239,6 @@ local function bars(mShort, mWeekly, width)
     return ui.column({ gap = 2, align = "center" }, stack)
 end
 
--- Compact vertical gauge: a track column holding a level box pinned to the bottom.
--- Ideal for vertical bars and docks.
 local function miniGauge(percent, tint)
     local level = type(percent) == "number" and math.max(0, math.min(100, percent)) / 100 or 0
     local h = 14
@@ -301,7 +269,7 @@ local function readingGlyph(name, color)
     return ui.glyph({ name = name, size = 16, width = 18, height = 18, color = color })
 end
 
-local function hideExhaustedValue(metric, isVert)
+local function hideExhaustedValue(metric)
     return noctalia.getConfig("show_exhausted_value") ~= true
         and (extras == "countdown" or extras == "both")
         and type(metric) == "table" and (tonumber(metric.percent) or 0) >= 100
@@ -347,23 +315,17 @@ local function chip(entry, flagged, isVert)
                 readingGlyph(providerGlyph(entry.id, entry.brand), "error"))
         end
         if isVert then
-            return ui.column({ gap = 2, align = "center" }, nodes)
+            return ui.column({ gap = 2, align = "center" }, nodes), #modelHeadlines(entry) > 0
         end
-        return ui.row({ gap = 4, align = "center" }, nodes)
+        return ui.row({ gap = 4, align = "center" }, nodes), #modelHeadlines(entry) > 0
     end
-    local metric = capsuleMetric(entry)
-    -- Balance-only providers carry no percentage; the capsule shows their
-    -- amount where a quota vendor shows its percentage.
+    local metric = shared.capsuleMetric(entry, quotaWindow)
     local balance = metric == nil and shared.balanceText(entry) or nil
     local tint = severityRole(metric, "on_surface")
     local percent = shared.displayPercent(metric, usageDisplay)
     local text = metric ~= nil and shared.metricText(metric, usageDisplay) or (balance or "—")
     local fill = severityRole(metric, "primary")
-    -- The mark says which provider, never how full it is; severity rides on the
-    -- reading and the gauge. A failed read is the one thing that colours it, and
-    -- colours rather than appends: a glyph that exists only while the read fails
-    -- would shove the neighbouring widget once per cycle. The tooltip still
-    -- spells the failure out.
+    -- Keep provider glyphs neutral; a failed read changes their color without changing layout.
     local submodels = modelHeadlines(entry)
     local hasSubmodels = #submodels > 0
 
@@ -389,14 +351,12 @@ local function chip(entry, flagged, isVert)
                     })
                 end
 
-                local mMetrics = type(item.metrics) == "table" and item.metrics or { item.metric }
-                local mShort, mWeekly = gaugeMetrics(mMetrics, shownMetric)
-                local barNode = bars(mShort, mWeekly, 22)
-
-                if visualization == "gauge" and not isVert and barNode ~= nil then
-                    rowChildren[#rowChildren + 1] = barNode
+                if visualization == "gauge" and not isVert then
+                    local mShort, mWeekly = gaugeMetrics(item.metrics, shownMetric)
+                    local barNode = bars(mShort, mWeekly, 22)
+                    if barNode ~= nil then rowChildren[#rowChildren + 1] = barNode end
                 end
-                local value = showValue and not hideExhaustedValue(shownMetric, isVert) and ui.label({
+                local value = showValue and not hideExhaustedValue(shownMetric) and ui.label({
                     text = shared.metricText(shownMetric, usageDisplay),
                     color = mTint,
                     maxLines = 1,
@@ -416,7 +376,7 @@ local function chip(entry, flagged, isVert)
             pct = isVert
                 and ui.column({ gap = 3, align = "center" }, parts)
                 or ui.row({ gap = 8, align = "center" }, parts)
-        elseif not hideExhaustedValue(metric, isVert) then
+        elseif not hideExhaustedValue(metric) then
             pct = ui.label({
                 text = text,
                 color = tint,
@@ -437,7 +397,7 @@ local function chip(entry, flagged, isVert)
         if entry.stale == true then
             vertNodes[#vertNodes + 1] = ui.glyph({ name = "clock-exclamation", size = 11, color = "secondary" })
         end
-        return ui.column({ gap = 2, align = "center" }, vertNodes)
+        return ui.column({ gap = 2, align = "center" }, vertNodes), hasSubmodels
     end
 
     local accountTag = hasSubmodels and pinnedAccountLabel(entry) or nil
@@ -476,7 +436,7 @@ local function chip(entry, flagged, isVert)
     if entry.stale == true then
         add(ui.glyph({ name = "clock-exclamation", size = 11, color = "secondary" }))
     end
-    return ui.row({ gap = 6, align = "center" }, nodes)
+    return ui.row({ gap = 6, align = "center" }, nodes), hasSubmodels
 end
 
 local MAX_TOOLTIP_ROWS = 10
@@ -505,9 +465,7 @@ local function formatMetric(metric)
     return value
 end
 
--- Native structured tooltips elide long fields, but do not cap their height.
--- Giving each quota window its own row keeps both percentages and reset times
--- within the peer column width budget while bounding total tooltip height.
+-- Native tooltips have no height cap, so limit the number of rows.
 local function tooltipSummary(picked, hidden)
     local more = { key = noctalia.tr("ui.title"), value = noctalia.tr("ui.tooltip_more") }
     if failure.code ~= "" then
@@ -599,16 +557,14 @@ end
 local function render()
     local isVert = type(barWidget.isVertical) == "function" and barWidget.isVertical() or false
     local picked, hidden = shown()
-    -- A failed read does not erase the last one: the numbers stay, flagged,
-    -- until a good report replaces them. Erasing them blanked the capsule over a
-    -- transient spawn failure.
+    -- Keep the last reading visible with a failure indicator.
     local flagged = failure.code ~= "" and #picked > 0
 
     local children = {}
     for _, entry in ipairs(picked) do
         if #children > 0 then children[#children + 1] = separator(isVert) end
-        local content = chip(entry, flagged, isVert)
-        if #modelHeadlines(barEntry(entry)) == 0 then
+        local content, hasSubmodels = chip(entry, flagged, isVert)
+        if not hasSubmodels then
             local props = { key = "provider-click-" .. tostring(entry.id),
                 onClick = function() openDetail(entry.id, nil) end }
             content = isVert and ui.column(props, { content }) or ui.row(props, { content })
@@ -617,8 +573,6 @@ local function render()
     end
 
     if #children == 0 then
-        -- One glyph, coloured by the state. A second icon beside it would read as
-        -- a second problem.
         children[1] = ui.glyph({
             name = "brain",
             color = failure.code ~= "" and "error" or "on_surface_variant",
@@ -635,8 +589,6 @@ local function render()
     end
     barWidget.setTooltip(tooltip(picked, hidden))
 end
-
--- ── Wiring ────────────────────────────────────────────────────────────────────
 
 noctalia.state.watch("report", function(value)
     if type(value) == "table" then
@@ -661,26 +613,18 @@ function onClick()
 end
 
 function onScroll(_axis, steps, _startsGesture)
-    if vendor ~= "auto" then return end
+    if vendor ~= "auto" or steps == 0 then return end
     local ready = readyEntries()
     if #ready <= 1 then return end
 
-    if steps > 0 then
-        scrollTargetId = nil
-        scrollOffset = (scrollOffset + 1) % #ready
-    elseif steps < 0 then
-        scrollTargetId = nil
-        scrollOffset = (scrollOffset - 1 + #ready) % #ready
-    end
-    local picked = shown()
-    scrollTargetId = picked[1] ~= nil and picked[1].id or nil
+    scrollOffset = (scrollOffset + (steps > 0 and 1 or -1)) % #ready
+    scrollTargetId = ready[scrollOffset + 1].id
     render()
 end
 
 report = noctalia.state.get("report")
 failure = asFailure(noctalia.state.get("error"))
 
--- Live countdowns without waking the CLI.
 noctalia.setUpdateInterval(30000)
 render()
 

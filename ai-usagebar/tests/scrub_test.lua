@@ -1,19 +1,8 @@
--- Redaction test for service.luau's safeText() and scrub().
---
--- A CLI that fails an HTTP request tends to quote the request, and safeText is
--- the only thing between that and a rendered label. The functions are read out of
--- service.luau rather than copied, so a copy cannot keep passing after the real
--- one changes.
---
---   lua tests/scrub_test.lua      (or luajit)
---
--- Run it from the plugin directory. Exits non-zero if anything fails.
+-- Run from the plugin directory: lua tests/scrub_test.lua (or luajit).
 
 local SOURCE = "service.luau"
 
--- The slices are cut by marker, which is fragile by construction: a cut survives
--- only while the line named at the call below stays where it is, so a miss says
--- so rather than leaving the caller with a nil.
+-- Source slices depend on declaration markers; update them when moving functions.
 local function loadSlice(endMarker, returns)
     local file = io.open(SOURCE, "r")
     if file == nil then
@@ -78,18 +67,13 @@ local SECRETS = {
     { "password='single-quoted-password'", "single-quoted-password" },
     -- Authorization schemes do not necessarily use a field containing key/token.
     { "Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz" },
-    -- Numeric quota readings stay visible, but a credential-shaped field does not.
-    -- The singular `token` after a qualifier names a credential, however short and
-    -- numeric its value looks.
+    -- Numeric token counters may stay visible; access_token must always be redacted.
     { "access_token: 123456789", "123456789" },
     { "refresh_token: 987654", "987654" },
     -- A label ending in `token` is no licence on its own: this value is long and
     -- hexadecimal, which no quota reading ever is.
     { "api_token: 9f8e7d6c5b4a3f2e1d0c", "9f8e7d6c5b4a3f2e1d0c" },
-    -- A label that carries a credential word as well as a counter is read as the
-    -- credential. Each keyword redacts on its own pass and the last match wins, so
-    -- the numeric exemption offered to the `token` pass is taken back by the
-    -- `key`, `secret` and `password` passes that surround it.
+    -- Credential words override the token-counter exemption.
     { "api_key_tokens: 42", "42" },
     { "secret_tokens: 500", "500" },
     { "password_tokens: 500", "500" },
@@ -182,17 +166,7 @@ if #long > 210 then
     fail("long text was not capped: " .. #long .. " characters")
 end
 
--- The poller scrubs the whole report inside one async callback, and the shell
--- kills a callback that overruns its CPU budget: the reading is lost, not just
--- late. So the cost is asserted, not only the output.
---
--- The meter is `string.gsub`, which every pattern in safeText runs through. The
--- work itself happens inside the C matcher, where an instruction-count hook sees
--- nothing, so what gets counted is the calls and the bytes handed to them.
---
--- The report below has the shape of a real `usage --json`: four vendors, six
--- metrics each, and the credential error the CLI writes for a provider it has no
--- key for, which is the string that opens the redaction patterns.
+-- Count gsub input bytes: Lua instruction hooks miss work inside the C pattern matcher.
 local function sampleReport()
     local entries = {}
     for _, vendor in ipairs({ "anthropic", "openai", "zai", "openrouter" }) do
@@ -248,8 +222,6 @@ if failures > 0 then
     io.write(failures, " failure(s)\n")
     os.exit(1)
 end
-
-
 
 -- Capping display text must not split a multibyte character.
 local cappedUnicode=safeText(string.rep('á',110))
