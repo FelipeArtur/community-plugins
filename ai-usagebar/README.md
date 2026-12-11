@@ -50,7 +50,8 @@ It will not install on an older shell. Plugin version 1.1.0 remains available fo
 
 Readings follow the shell's font family, weight, scale and palette. Countdown
 and pace use smaller text. Provider and model glyphs occupy an 18px slot at 16px.
-The bar shows a reset clock and countdown at `>= 90%` usage or critical severity.
+Cards, tabs and gauges follow the shell's corner radius setting. The bar keeps
+the percentage prominent and adds a smaller countdown at `>= 90%` usage or critical severity.
 
 ## Usage
 
@@ -104,10 +105,11 @@ start = [ "clock", "ai_usage" ]
 
 - Hover shows a compact summary of at most ten rows, with each quota window and
   its reset countdown on its own line. Open the panel for all windows, models and diagnostics.
-- When a window is exhausted, the capsule shows its reset countdown without a
-  redundant percentage. If the countdown is unavailable or disabled, the
-  percentage remains visible. If several windows are exhausted, it uses the
-  latest reset. A critical warning below 100% does not count as exhaustion.
+- Exhausted windows keep their percentage beside a smaller reset countdown.
+  Turn off `show_exhausted_value` to show only the countdown at the limit.
+  If the countdown is unavailable or disabled, the percentage stays visible.
+  If several windows are exhausted, the countdown uses the latest reset.
+  A critical warning below 100% does not count as exhaustion.
 - Click a provider or model to select its account. **Open panel in** chooses
   whether the click opens All accounts or the selected provider's details. In
   provider detail mode, clicking a model also highlights its card. All accounts
@@ -262,7 +264,7 @@ settings editor's **Advanced** switch to edit `account`, `auto_providers`,
 | `quota_window` | `select` | `auto` | Keep the default windows, or choose `session`, `weekly` or `monthly`. An exhausted window takes priority. A window the provider does not report shows no percentage. |
 | `auto_providers` | `string_list` | `[]` | Limit automatic selection, scroll and `+N` to these provider or account IDs. A provider ID includes all its accounts; `provider@account` selects that account. Empty includes all. Ignored for a pinned provider. |
 | `visualization` | `select` | `gauge` | `gauge` or `none`, as described above. |
-| `show_exhausted_value` | `bool` | `false` | Keep the exhausted percentage visible alongside the reset countdown when `show_value` is enabled. |
+| `show_exhausted_value` | `bool` | `true` | Keep the exhausted percentage visible alongside the reset countdown when `show_value` is enabled. |
 | `show_value` | `bool` | `true` | Show the reported percentage or amount as text. |
 | `show_glyph` | `bool` | `true` | Show the provider's icon. |
 | `glyph_position` | `select` | `before` | `before` or `after` the reading. |

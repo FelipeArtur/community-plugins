@@ -28,6 +28,10 @@ local function loadPanel(entry, failure, config)
     }
     local noctalia = {
         getConfig = function(key) return config and config[key] end,
+        getSetting = function(key)
+            assert(key == "shell.corner_radius_scale")
+            return config and config.corner_radius_scale
+        end,
         state = {
             get = function(key) return values[key] end,
             set = function(key, value) values[key] = value end,
@@ -2100,5 +2104,39 @@ do
         if label.props.text == "ui.account_count" then countLabel = true end
     end
     assert(countLabel and host.tree().props.height < 360, "short overviews must show account count without a tall empty viewport")
+end
+do
+    for _, scale in ipairs({0, 0.2, 1, 1.5}) do
+        local tree = loadPanel(timedEntry("Resets in 2d · 60% elapsed"), nil, {corner_radius_scale=scale})
+        local matchedCard = false
+        for _, node in ipairs(collect(tree, "column")) do
+            if node.props.fill == "surface_container" then
+                matchedCard = true
+                assert(node.props.radius == math.floor(10 * scale + 0.5), "cards must follow shell corner rounding")
+            end
+        end
+        assert(matchedCard, "rounding fixture must include a quota card")
+        if scale == 0 then
+            for _, kind in ipairs({"row", "column", "progress", "box"}) do
+                for _, node in ipairs(collect(tree, kind)) do
+                    assert(node.props.radius == nil or node.props.radius == 0, "square shell must have no fixed rounded corners")
+                end
+            end
+        end
+    end
+end
+do
+    local config = {corner_radius_scale=0}
+    local _, _, runtime, _, _, _, host = loadPanel(timedEntry(""), nil, config)
+    config.corner_radius_scale = 1.5
+    runtime.onConfigChanged()
+    local updated = false
+    for _, node in ipairs(collect(host.tree(), "column")) do
+        if node.props.fill == "surface_container" then
+            updated = true
+            assert(node.props.radius == 15, "rerender must read the current shell radius")
+        end
+    end
+    assert(updated, "radius update fixture must include a card")
 end
 io.write("ok: panel degrades safely, sorts usage, and removes unavailable providers\n")

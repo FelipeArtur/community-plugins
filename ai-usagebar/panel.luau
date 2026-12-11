@@ -13,7 +13,7 @@ local providerWarning, unavailable, readFailure = shared.warning, shared.unavail
 local saysError, transportError = shared.saysError, shared.transportError
 local NO_FAILURE, asFailure = shared.NO_FAILURE, shared.asFailure
 
-local CARD = { gap = 5, padding = 10, radius = 10, fill = "surface_container",
+local CARD = { gap = 5, padding = 10, radius = shared.cornerRadius(10), fill = "surface_container",
                border = "outline_variant/0.16", borderWidth = 1 }
 
 local MAX_VISIBLE_TABS = 10
@@ -166,7 +166,7 @@ local function metricRows(section, title, estimatePace)
         progress = ratio(percent),
         fill = fill,
         track = "on_surface/0.08",
-        radius = 3,
+        radius = shared.cornerRadius(3),
         height = 5,
     })
 
@@ -196,7 +196,7 @@ local function metricRows(section, title, estimatePace)
     if progressBar then body[#body + 1] = progressBar end
     if progressBar and timePercent ~= nil then
         body[#body + 1] = ui.progress({ progress = ratio(timePercent), height = 2,
-            radius = 1, fill = "on_surface_variant/0.32", track = "on_surface/0.04" })
+            radius = shared.cornerRadius(1), fill = "on_surface_variant/0.32", track = "on_surface/0.04" })
     end
 
     if showValue then
@@ -511,7 +511,7 @@ local function nonMetricSection(section, warned)
                     ui.spacer({ flexGrow = 1 }),
                     ui.label({ text = value, fontSize = 11, color = "on_surface/0.8", maxLines = 1 }),
                 }),
-                ui.progress({ progress = ratio(percent), height = 5, radius = 2,
+                ui.progress({ progress = ratio(percent), height = 5, radius = shared.cornerRadius(2),
                     fill = severityRole(section, "primary"), track = "on_surface/0.10" }),
             })
         end
@@ -608,7 +608,7 @@ local function accountTab(entry, selected, compact, sizing)
         paddingH = paddingH,
         minHeight = minHeight,
         paddingV = 4,
-        radius = 8,
+        radius = shared.cornerRadius(8),
         flexGrow = 1,
         fill = hovered and "hover" or selected and "primary/0.12" or "surface_container/0.00",
         border = hovered and "hover" or selected and "primary/0.24" or "outline_variant/0.00",
@@ -671,7 +671,7 @@ local function errorBlock()
     end
     children[#children + 1] = ui.row({ gap = 6, align = "center" }, actions)
 
-    return ui.column({ gap = 8, padding = 12, radius = 14,
+    return ui.column({ gap = 8, padding = 12, radius = shared.cornerRadius(14),
                        fill = "error/0.06", border = "error/0.12", borderWidth = 1 }, children)
 end
 
@@ -817,7 +817,7 @@ local function statusIndicator(entry)
             content[#content + 1] = ui.label({ text = (item.window ~= "" and item.window .. " " or "")
                 .. reading, fontSize = 9, fontWeight = "bold", color = role, maxLines = 1 })
             pills[#pills + 1] = ui.row({ key = "status-pill-" .. tostring(item.model.model or "provider"), gap = 2, align = "center", paddingH = 4,
-                paddingV = 1, radius = 5, fill = role .. "/0.10",
+                paddingV = 1, radius = shared.cornerRadius(5), fill = role .. "/0.10",
                 border = role .. "/0.20", borderWidth = 1,
                 tooltip = (fullName ~= "" and fullName .. " " or "")
                     .. (item.window ~= "" and item.window .. " " or "") .. reading .. " · " .. detail }, content)
@@ -1116,10 +1116,10 @@ local function overviewMetricNode(metric, label)
     local children = { ui.row({ gap = 5, align = "center" }, reading) }
     local percent = shared.displayPercent(metric, displayMode())
     if percent ~= nil then
-        children[#children + 1] = ui.progress({ progress = ratio(percent), height = 4, radius = 2,
+        children[#children + 1] = ui.progress({ progress = ratio(percent), height = 4, radius = shared.cornerRadius(2),
             fill = severityRole(metric, "primary"), track = "on_surface/0.10" })
         if timePercent ~= nil then
-            children[#children + 1] = ui.progress({ progress = ratio(timePercent), height = 2, radius = 1,
+            children[#children + 1] = ui.progress({ progress = ratio(timePercent), height = 2, radius = shared.cornerRadius(1),
                 fill = "on_surface_variant/0.32", track = "on_surface/0.04" })
         end
     end
@@ -1337,6 +1337,7 @@ local function detailHeight(entry)
 end
 
 function render()
+    CARD.radius = shared.cornerRadius(10)
     panel.setWantsSecondTicks(isOpen and not showDiagnostics and hasTimedReadings)
     if not isOpen then return end
     priorityRowsCache = nil
@@ -1387,7 +1388,7 @@ function render()
     if #candidates > 1 then
         tabs[#tabs + 1] = ui.row({ key = "overview-tab", gap = compactTabs and sizing.gap or 6, align = "center", justify = "center",
             paddingH = compactTabs and sizing.paddingH or 10, minHeight = compactTabs and sizing.minHeight or 30,
-            paddingV = 4, radius = 8, flexGrow = 1,
+            paddingV = 4, radius = shared.cornerRadius(8), flexGrow = 1,
             fill = hoveredTab == "overview-tab" and "hover" or "surface_container/0.00",
             border = hoveredTab == "overview-tab" and "hover" or "outline_variant/0.00", borderWidth = 1,
             onHover = function(state)
@@ -1474,7 +1475,7 @@ function render()
     }
 
     if #tabs > 0 then
-        topChildren[#topChildren + 1] = ui.row({ key = "tabs-dock", gap = compactTabs and sizing.gap or 4, padding = 3, radius = 10,
+        topChildren[#topChildren + 1] = ui.row({ key = "tabs-dock", gap = compactTabs and sizing.gap or 4, padding = 3, radius = shared.cornerRadius(10),
             fill = "surface_container/0.50", align = "center", justify = "center" }, tabs)
     end
 

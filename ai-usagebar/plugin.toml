@@ -1,6 +1,6 @@
 id = "felipeartur/ai-usagebar"
 name = "AI Usage"
-version = "2.17.0"
+version = "2.17.1"
 plugin_api = 43
 author = "felipeartur"
 license = "MIT"
@@ -151,7 +151,7 @@ visible_when = { key = "show_value", values = ["true"] }
 type = "bool"
 label_key = "settings.show_exhausted_value.label"
 description_key = "settings.show_exhausted_value.description"
-default = false
+default = true
 
 [[widget.setting]]
 key = "show_glyph"

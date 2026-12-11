@@ -443,4 +443,15 @@ do
     for index, entry in ipairs(sorted) do assert(entry == entries[index], "equal quotas must keep CLI order") end
     shared.headline = original
 end
+do
+    assert(shared.cornerRadius(10) == 10, "hosts without a settings getter retain the base radius")
+    for _, case in ipairs({{0,0},{0.2,2},{1,10},{1.5,15},{-1,0},{"invalid",10},{math.huge,10}}) do
+        noctalia.getSetting = function(key)
+            assert(key == "shell.corner_radius_scale")
+            return case[1]
+        end
+        assert(shared.cornerRadius(10) == case[2], "corner radius must safely follow shell scale")
+    end
+    noctalia.getSetting = nil
+end
 io.write("ok: shared timestamps, availability, and provider order\n")

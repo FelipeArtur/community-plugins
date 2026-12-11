@@ -44,6 +44,10 @@ local function loadBar(config, report, err)
     local watchers = {}
     local noctalia = {
         getConfig = function(key) return config[key] end,
+        getSetting = function(key)
+            assert(key == "shell.corner_radius_scale")
+            return config.corner_radius_scale
+        end,
         state = {
             get = function(key) return values[key] end,
             set = function(key, value) values[key] = value end,
@@ -372,10 +376,10 @@ assert(containsGlyph(agyBar.rendered(), "brand-google"), "capsule should show Ge
 assert(containsGlyph(agyBar.rendered(), "robot"), "capsule should show robot glyph for Claude & GPT OSS")
 assert(glyphColor(agyBar.rendered(), "robot") == "on_surface", "model glyph should remain neutral on_surface")
 assert(containsText(agyBar.rendered(), "11%"), "available model should keep its active session percentage")
-assert(not containsText(agyBar.rendered(), "100%"), "blocked model should show its reset without the exhausted percentage")
+assert(containsText(agyBar.rendered(), "100%"), "blocked model must keep its percentage as the primary reading by default")
 assert(not containsText(agyBar.rendered(), "0%"), "blocked model should hide its irrelevant active session percentage")
 assert(containsText(agyBar.rendered(), "6d 20h"), "blocked model should show its long-window unlock time")
-assert(containsGlyph(agyBar.rendered(), "clock", "error"), "exhausted reset should use the alert color")
+assert(not containsGlyph(agyBar.rendered(), "clock"), "secondary reset must not repeat a clock glyph per model")
 local agyTooltip = agyBar.tooltip()
 assert(#agyTooltip == 5, "each dual-window model keeps its rows without inventing missing durations")
 assert(agyTooltip[1].key == "Gemini" and agyTooltip[1].value == "11% · 2h 00m"
@@ -519,16 +523,16 @@ assert(containsText(parserFailure.rendered(), "—"), "a parser failure must sho
 
 local resetSoon = os.date("!%Y-%m-%dT%H:%M:%SZ", os.time() + 7200)
 local resetLater = os.date("!%Y-%m-%dT%H:%M:%SZ", os.time() + 590400)
-local sessionBlocked = loadBar({ vendor = "openai", extras = "countdown", visualization = "none" }, { entries = {
+local sessionBlocked = loadBar({ vendor = "openai", show_exhausted_value = false, extras = "countdown", visualization = "none" }, { entries = {
     { id = "openai", status = "ready", metrics = {
         { label = "Session", percent = 100, window_secs = 18000, reset_at = resetSoon },
         { label = "Weekly", percent = 25, window_secs = 604800, reset_at = resetLater },
     } },
 } })
 assert(not containsText(sessionBlocked.rendered(), "100%") and containsText(sessionBlocked.rendered(), "2h 00m")
-    and containsGlyph(sessionBlocked.rendered(), "clock", "error"),
-    "an exhausted five-hour quota shows its reset in the alert color")
-local verticalBlocked = loadBar({ vendor = "openai", vertical = true, visualization = "none" }, { entries = {
+    and not containsGlyph(sessionBlocked.rendered(), "clock"),
+    "reset-only mode keeps the countdown without a repeated clock glyph")
+local verticalBlocked = loadBar({ vendor = "openai", show_exhausted_value = false, vertical = true, visualization = "none" }, { entries = {
     { id = "openai", status = "ready", metrics = {
         { label = "Session", percent = 100, window_secs = 18000, reset_at = resetSoon },
     } },
@@ -543,7 +547,7 @@ quotaEntry.metrics = {
 local showExhausted = loadBar({ vendor = "openai", show_exhausted_value = true }, { entries = { quotaEntry } })
 assert(containsText(showExhausted.rendered(), "100%") and containsText(showExhausted.rendered(), "6d 20h"),
     "the widget can keep the exhausted percentage alongside its reset")
-local bothBlocked = loadBar({ vendor = "openai", extras = "countdown" }, { entries = { quotaEntry } })
+local bothBlocked = loadBar({ vendor = "openai", show_exhausted_value = false, extras = "countdown" }, { entries = { quotaEntry } })
 assert(not containsText(bothBlocked.rendered(), "100%"), "exhausted providers hide the percentage when showing reset")
 assert(containsText(bothBlocked.rendered(), "6d 20h"), "two exhausted quotas must display the later reset")
 assert(bothBlocked.tooltip()[1].value == "100% · 2h 00m"
@@ -551,7 +555,7 @@ assert(bothBlocked.tooltip()[1].value == "100% · 2h 00m"
     "tooltip shows each exhausted window's own reset")
 quotaEntry.id = "antigravity"
 quotaEntry.metrics[1].percent = 0
-local singleModel = loadBar({ vendor = "antigravity" }, { entries = { quotaEntry } })
+local singleModel = loadBar({ vendor = "antigravity", show_exhausted_value = false }, { entries = { quotaEntry } })
 assert(not containsText(singleModel.rendered(), "100%") and containsText(singleModel.rendered(), "6d 20h"), "a single exhausted model shows its reset without 100%")
 quotaEntry.metrics[#quotaEntry.metrics + 1] = { label = "Claude & GPT OSS", percent = 95, severity = "critical" }
 local hiddenGlyphs = loadBar({ vendor = "antigravity", show_glyph = false }, { entries = { quotaEntry } })
@@ -826,8 +830,8 @@ local blockedPinEntry = { id = "openai", status = "ready", metrics = {
     { label = "Weekly", percent = 100, severity = "critical", window_secs = 604800, reset_at = "2026-10-23T12:00:00Z" },
     { label = "Monthly", percent = 100, severity = "critical", window_secs = 2592000, reset_at = "2026-10-26T12:00:00Z" },
 } }
-local blockedPin = loadBar({ vendor = "openai", quota_window = "session", usage_display = "remaining" }, { entries = { blockedPinEntry } })
-assert(not containsText(blockedPin.rendered(), "0%") and containsGlyph(blockedPin.rendered(), "clock"), "remaining mode shows the exhausted window reset")
+local blockedPin = loadBar({ vendor = "openai", show_exhausted_value = false, quota_window = "session", usage_display = "remaining" }, { entries = { blockedPinEntry } })
+assert(not containsText(blockedPin.rendered(), "0%") and not containsGlyph(blockedPin.rendered(), "clock"), "remaining mode shows the exhausted window reset")
 assert(blockedPin.tooltip()[1].value:find("Monthly: 0% · ", 1, true) == 1, "latest exhausted window overrides pin in tooltip")
 local blockedBars = findAllNodes(blockedPin.rendered(), function(n) return n.kind == "progress" end)
 assert(#blockedBars == 1 and blockedBars[1].props.progress == 0 and blockedBars[1].props.fill == "error", "zero remaining keeps exhausted consumption severity")
@@ -998,7 +1002,7 @@ for _, mode in ipairs({ "used", "remaining" }) do
     assert(described, "the tooltip names the partial refill instead of a full reset")
 end
 
--- Main provider marks use a consistent readable slot, and reset clock appears only near/at limit.
+-- Provider marks stay readable; reset metadata stays secondary near the limit.
 do
 local lowItem = entry("openai", "Codex", 70)
 lowItem.metrics[1].reset_at = "2026-10-16T20:00:00Z"
@@ -1019,8 +1023,9 @@ end
 local mark = find(capsule.rendered(), function(n) return n.kind == "glyph" and n.props.name == "brand-openai" end)
 assert(mark and mark.props.size == 16 and mark.props.width == 18 and mark.props.height == 18,
     "provider marks need a consistent 18px slot and readable 16px glyph")
-assert(containsGlyph(capsule.rendered(), "clock", "on_surface/0.8"),
-    "reset metadata needs the same clock cue and contrast as the panel when near or at the limit")
+local countdown = find(capsule.rendered(), function(n) return n.kind == "label" and n.props.fontSize == 10 end)
+assert(countdown and countdown.props.color == "on_surface_variant" and not containsGlyph(capsule.rendered(), "clock"),
+    "reset must remain secondary to the percentage without an extra clock glyph")
 local noReset = loadBar({ vendor = "openai", extras = "countdown" }, { entries = { entry("openai", "Codex", 95) } })
 assert(not containsGlyph(noReset.rendered(), "clock"), "missing reset must not reserve a clock or empty gap")
 end
@@ -1153,6 +1158,19 @@ for _, limit in ipairs({1, 2, 4}) do
             local percent = 100 - ((first + offset - 1) % 5 + 1) * 10
             assert(containsText(bar.rendered(), tostring(percent) .. "%"), "scroll must wrap the visible slice")
         end
+    end
+end
+do
+    local item = entry("openai", "Codex", 100)
+    item.metrics[1].reset_at = os.date("!%Y-%m-%dT%H:%M:%SZ", os.time() + 7200)
+    local bar = loadBar({corner_radius_scale=0}, {entries={item}})
+    local number = findAllNodes(bar.rendered(), function(node) return node.props.text == "100%" end)[1]
+    local reset = findAllNodes(bar.rendered(), function(node) return node.props.text == "2h 00m" end)[1]
+    assert(number and number.props.fontWeight == "semibold", "percentage must remain the primary default reading")
+    assert(reset and reset.props.fontSize == 10 and reset.props.color == "on_surface_variant",
+        "countdown must remain visually secondary")
+    for _, node in ipairs(findAllNodes(bar.rendered(), function(node) return node.props.radius ~= nil end)) do
+        assert(node.props.radius == 0, "bar gauges must follow square shell corners")
     end
 end
 io.write("ok: account selection, unavailable providers, and a steady capsule\n")

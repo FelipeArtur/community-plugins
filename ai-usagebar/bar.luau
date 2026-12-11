@@ -213,7 +213,7 @@ local function quotaGauges(shortMetric, weeklyMetric, width)
             progress = ratio(topProgress),
             fill = topFill,
             track = "on_surface/0.14",
-            radius = 2,
+            radius = shared.cornerRadius(2),
             width = width,
             height = 4,
         }),
@@ -224,7 +224,7 @@ local function quotaGauges(shortMetric, weeklyMetric, width)
             progress = ratio(weeklyPercent),
             fill = weeklyFill,
             track = "on_surface/0.10",
-            radius = 1,
+            radius = shared.cornerRadius(1),
             width = width,
             height = 2,
         })
@@ -244,7 +244,7 @@ local function miniGauge(percent, tint)
         height = h,
         minWidth = w,
         minHeight = h,
-        radius = 2,
+        radius = shared.cornerRadius(2),
         fill = "on_surface/0.16",
         justify = "end",
         align = "stretch",
@@ -253,7 +253,7 @@ local function miniGauge(percent, tint)
             key = "level",
             width = w,
             height = filled,
-            radius = 2,
+            radius = shared.cornerRadius(2),
             fill = tint,
         }),
     })
@@ -264,7 +264,7 @@ local function readingGlyph(name, color)
 end
 
 local function hideExhaustedValue(metric)
-    return noctalia.getConfig("show_exhausted_value") ~= true
+    return noctalia.getConfig("show_exhausted_value") == false
         and (extras == "countdown" or extras == "both")
         and type(metric) == "table" and (tonumber(metric.percent) or 0) >= 100
         and fixedCountdown(metric) ~= ""
@@ -276,11 +276,8 @@ local function withCountdown(value, metric, isVertical)
     if not isCritical(metric) and usedPercent < 90 then return value end
     local left = fixedCountdown(metric)
     if left == "" then return value end
-    local color = usedPercent >= 100 and "error" or "on_surface/0.8"
-    local countdown = ui.row({ gap = 3, align = "center" }, {
-        ui.glyph({ name = "clock", size = 11, color = color }),
-        ui.label({ text = left, fontSize = 11, color = color, maxLines = 1 }),
-    })
+    local countdown = ui.label({ text = left, fontSize = 10,
+        color = "on_surface_variant", maxLines = 1 })
     if value == nil then return countdown end
     return isVertical and ui.column({ gap = 2, align = "center" }, { value, countdown })
         or ui.row({ gap = 6, align = "center" }, { value, countdown })
@@ -352,7 +349,7 @@ local function providerChip(entry, refreshFailed, isVertical)
                 end
                 local value = showValue and not hideExhaustedValue(shownMetric) and ui.label({
                     text = shared.metricText(shownMetric, usageDisplay),
-                    color = modelTint,
+                    color = modelTint, fontWeight = "semibold",
                     maxLines = 1,
                 }) or nil
                 local reading = withCountdown(value, shownMetric, isVertical)
@@ -374,6 +371,7 @@ local function providerChip(entry, refreshFailed, isVertical)
             valueNode = ui.label({
                 text = text,
                 color = tint,
+                fontWeight = "semibold",
                 maxLines = 1,
             })
         end

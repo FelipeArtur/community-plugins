@@ -407,6 +407,12 @@ local function finiteNumber(value)
     return number
 end
 
+function M.cornerRadius(base)
+    local scale = type(noctalia.getSetting) == "function"
+        and finiteNumber(noctalia.getSetting("shell.corner_radius_scale")) or nil
+    return math.floor(base * math.max(0, scale or 1) + 0.5)
+end
+
 function M.displayPercent(metric, display)
     if type(metric) ~= "table" then return nil end
     local percent = finiteNumber(metric.percent)
