@@ -8,6 +8,7 @@ local function read(path)
 end
 
 local values, watchers = {}, {}
+local reportReads = 0
 local commands, callbacks, timeouts = {}, {}, {}
 local notifications = {}
 local decodedReport = { entries = {} }
@@ -15,7 +16,10 @@ local now = 5000
 local intervals = {}
 
 local state = {
-    get = function(key) return values[key] end,
+    get = function(key)
+        if key == "report" then reportReads = reportReads + 1 end
+        return values[key]
+    end,
     set = function(key, value)
         values[key] = value
         if watchers[key] then watchers[key](value) end
@@ -261,6 +265,24 @@ do
         assert(values.report == decodedReport and values.error.code == "",
             "a small legacy report must recover after rejection")
     end
+end
+
+-- Only Antigravity local-server failures need to copy the previous report.
+do
+    reportReads = 0
+    decodedReport = {entries={{id="openai",status="ready",metrics={}}}}
+    now = now + 3000
+    env.onIpc("refresh")
+    callbacks[#callbacks]({exitCode=0,stdout="{}"})
+    assert(reportReads == 0, "ordinary refreshes must not read the previous report")
+    decodedReport = {entries={
+        {id="antigravity",status="error",error="no local server found",metrics={}},
+        {id="antigravity@work",status="error",error="no local server found",metrics={}},
+    }}
+    now = now + 3000
+    env.onIpc("refresh")
+    callbacks[#callbacks]({exitCode=0,stdout="{}"})
+    assert(reportReads == 1, "multiple Antigravity failures must share one previous-report read")
 end
 
 io.write("ok: refresh queue coalesced, timeouts rejected, provider visuals complete\n")

@@ -236,8 +236,8 @@ scrub(sampleReport())
 string.gsub = realGsub
 
 -- Repeated labels and reset details should only be scrubbed once per report.
--- Without that cache this fixture hands 17664 bytes to gsub; with it, 10080.
-local MAX_BYTES = 12000
+-- Value reuse and text fast paths keep this fixture below 8 KB of pattern input.
+local MAX_BYTES = 8000
 if bytes > MAX_BYTES then
     fail("the redaction patterns were handed " .. bytes .. " bytes of a four-vendor report"
         .. " in " .. calls .. " gsub calls, past the " .. MAX_BYTES .. " bytes this callback"
@@ -249,11 +249,40 @@ if failures > 0 then
     os.exit(1)
 end
 
-io.write("ok: ", #SECRETS, " secrets redacted, ", #BENIGN, " readings untouched, length capped, ",
-    calls, " gsub calls over ", bytes, " bytes per report\n")
+
 
 -- Capping display text must not split a multibyte character.
 local cappedUnicode=safeText(string.rep('á',110))
 assert(cappedUnicode==string.rep('á',100)..'...', 'two-byte text remains intact at the cap')
 local cappedFourBytes=safeText('a'..string.rep('🦈',60))
 assert(cappedFourBytes=='a'..string.rep('🦈',49)..'...', 'four-byte text is capped before the next codepoint')
+
+-- Key classification is reusable, while the token-count exemption is per value.
+do
+    for _, value in ipairs({42, "synthetic-token", 900, "1234567890"}) do
+        local actual = scrub({input_tokens=value, api_key_tokens=value, password_tokens=value})
+        local numericReading = type(value) == "number"
+        assert(actual.input_tokens == (numericReading and value or "<redacted>"),
+            "a cached token key must not retain a previous value's exemption")
+        assert(actual.api_key_tokens == "<redacted>" and actual.password_tokens == "<redacted>",
+            "credential keywords must override the token-count exemption")
+    end
+    local lowerCalls = 0
+    local originalLower = string.lower
+    string.lower = function(value)
+        lowerCalls = lowerCalls + 1
+        return originalLower(value)
+    end
+    scrub({budget_probe=42})
+    local cold = lowerCalls
+    scrub({budget_probe=42})
+    assert(cold > 0 and lowerCalls == cold, "repeated keys must reuse their classification")
+    for index = 1, 300 do scrub({["budget_probe_" .. index]=42}) end
+    local before = lowerCalls
+    scrub({budget_probe=42})
+    assert(lowerCalls > before, "the bounded key cache must discard old classifications")
+    string.lower = originalLower
+end
+
+io.write("ok: ", #SECRETS, " secrets redacted, ", #BENIGN, " readings untouched, length capped, ",
+    calls, " gsub calls over ", bytes, " bytes per report\n")

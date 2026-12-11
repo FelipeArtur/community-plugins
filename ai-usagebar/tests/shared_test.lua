@@ -16,8 +16,9 @@ local noctalia = {
         trim = function(value) return tostring(value):match("^%s*(.-)%s*$") end,
     },
 }
+local dateConversions = 0
 local clock = setmetatable({ time = function(date)
-    if date ~= nil then return os.time(date) end
+    if date ~= nil then dateConversions = dateConversions + 1; return os.time(date) end
     return 1792166400
 end }, { __index = os })
 local env = setmetatable({ noctalia = noctalia, os = clock }, { __index = _G })
@@ -259,8 +260,6 @@ assert(shared.balanceText({ id = "deepseek", metrics = {}, sections = {
     { type = "text", label = "Balance", value = "credentials error: no API key" },
 } }) == nil, "an error line is not a balance")
 
-io.write("ok: shared timestamps, availability, and provider order\n")
-
 assert(type(shared.metricWindow) == "function", "quota window classifier must exist")
 assert(shared.metricWindow({ window_secs = 2592000, label = "Weekly" }) == "monthly", "duration must distinguish month from week")
 assert(shared.metricWindow({ label = "Codex weekly" }) == "weekly", "label-only weekly quota")
@@ -410,3 +409,23 @@ assert(shared.unavailable(cachedMistral), "an undated rejected reading must rema
 assert(shared.providerGlyph("mistral") ~= "brain", "Mistral needs a provider glyph")
 assert(shared.providerDashboard("mistral@work") == "https://console.mistral.ai/",
     "Mistral accounts open the fixed provider dashboard")
+
+-- Repeated dates avoid conversions; eviction never changes the UTC result.
+do
+    local stamp = "2031-01-01T00:00:00Z"
+    local first = shared.parseIso(stamp)
+    local before = dateConversions
+    assert(shared.parseIso(stamp) == first and dateConversions == before,
+        "a repeated timestamp must reuse its parsed result")
+    for index = 1, 140 do
+        local expected = 1988150400 + index * 60
+        local value = os.date("!%Y-%m-%dT%H:%M:%SZ", expected)
+        assert(shared.parseIso(value) == expected, "cache eviction must preserve UTC dates")
+    end
+    before = dateConversions
+    assert(shared.parseIso(stamp) == first and dateConversions > before,
+        "the bounded timestamp cache must evict old entries without changing their value")
+    assert(shared.parseIso("not a timestamp") == nil, "cache use must preserve input validation")
+end
+
+io.write("ok: shared timestamps, availability, and provider order\n")
