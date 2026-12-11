@@ -376,7 +376,7 @@ assert(containsGlyph(agyBar.rendered(), "brand-google"), "capsule should show Ge
 assert(containsGlyph(agyBar.rendered(), "robot"), "capsule should show robot glyph for Claude & GPT OSS")
 assert(glyphColor(agyBar.rendered(), "robot") == "on_surface", "model glyph should remain neutral on_surface")
 assert(containsText(agyBar.rendered(), "11%"), "available model should keep its active session percentage")
-assert(containsText(agyBar.rendered(), "100%"), "blocked model must keep its percentage as the primary reading by default")
+assert(not containsText(agyBar.rendered(), "100%"), "blocked models must replace their percentage with the reset by default")
 assert(not containsText(agyBar.rendered(), "0%"), "blocked model should hide its irrelevant active session percentage")
 assert(containsText(agyBar.rendered(), "6d 20h"), "blocked model should show its long-window unlock time")
 assert(not containsGlyph(agyBar.rendered(), "clock"), "secondary reset must not repeat a clock glyph per model")
@@ -581,8 +581,8 @@ local afterGauge = loadBar({ vendor = "antigravity", glyph_position = "after", e
 local gaugeRow = findNode(afterGauge.rendered(), function(n)
     return n.kind == "row" and n.children[#n.children] and n.children[#n.children].props.name == "brand-google"
 end)
-assert(gaugeRow and gaugeRow.children[1].kind == "column" and gaugeRow.children[2].props.text == "100%",
-       "moving the model glyph must preserve the gauge-before-value layout used by other providers")
+assert(gaugeRow and gaugeRow.children[1].props.text == "100%" and gaugeRow.children[2].kind == "column",
+       "moving the model glyph must preserve the reading-before-gauge layout used by other providers")
 local poolReport = { entries = { {
     id = "antigravity", display_name = "Antigravity", status = "ready",
     metrics = {
@@ -1166,11 +1166,34 @@ do
     local bar = loadBar({corner_radius_scale=0}, {entries={item}})
     local number = findAllNodes(bar.rendered(), function(node) return node.props.text == "100%" end)[1]
     local reset = findAllNodes(bar.rendered(), function(node) return node.props.text == "2h 00m" end)[1]
-    assert(number and number.props.fontWeight == "semibold", "percentage must remain the primary default reading")
-    assert(reset and reset.props.fontSize == 10 and reset.props.color == "on_surface_variant",
-        "countdown must remain visually secondary")
+    assert(number == nil, "exhausted percentage must give way to the blocking reset by default")
+    assert(reset and reset.props.fontSize == nil and reset.props.color == "error",
+        "blocking countdown must become the primary reading")
     for _, node in ipairs(findAllNodes(bar.rendered(), function(node) return node.props.radius ~= nil end)) do
         assert(node.props.radius == 0, "bar gauges must follow square shell corners")
+    end
+end
+do
+    local session = {label="5h",percent=100,window_secs=18000,
+        reset_at=os.date("!%Y-%m-%dT%H:%M:%SZ",os.time()+7200)}
+    local weekly = {label="Weekly",percent=30,window_secs=604800,
+        reset_at=os.date("!%Y-%m-%dT%H:%M:%SZ",os.time()+3*86400)}
+    local monthly = {label="Monthly",percent=70,window_secs=2592000,
+        reset_at=os.date("!%Y-%m-%dT%H:%M:%SZ",os.time()+10*86400)}
+    local report = {entries={{id="openai",status="ready",metrics={session,weekly,monthly}}}}
+    for _, vertical in ipairs({false,true}) do
+        for _, selected in ipairs({"auto","session","monthly"}) do
+            weekly.percent, monthly.percent = 30, 70
+            local bar = loadBar({vertical=vertical,quota_window=selected}, report)
+            assert(containsText(bar.rendered(),"2h 00m") and not containsText(bar.rendered(),"100%"),
+                "only the exhausted 5h window must control the reset while longer quotas remain usable")
+            weekly.percent = 100
+            bar.publish(report)
+            assert(containsText(bar.rendered(),"3d 0h"), "an exhausted weekly quota must control availability")
+            monthly.percent = 100
+            bar.publish(report)
+            assert(containsText(bar.rendered(),"10d 0h"), "an exhausted monthly quota must control availability")
+        end
     end
 end
 io.write("ok: account selection, unavailable providers, and a steady capsule\n")

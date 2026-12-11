@@ -264,7 +264,7 @@ local function readingGlyph(name, color)
 end
 
 local function hideExhaustedValue(metric)
-    return noctalia.getConfig("show_exhausted_value") == false
+    return noctalia.getConfig("show_exhausted_value") ~= true
         and (extras == "countdown" or extras == "both")
         and type(metric) == "table" and (tonumber(metric.percent) or 0) >= 100
         and fixedCountdown(metric) ~= ""
@@ -276,9 +276,12 @@ local function withCountdown(value, metric, isVertical)
     if not isCritical(metric) and usedPercent < 90 then return value end
     local left = fixedCountdown(metric)
     if left == "" then return value end
+    if value == nil then
+        return ui.label({ text = left, fontWeight = "semibold", maxLines = 1,
+            color = colorByUsage and usedPercent >= 100 and "error" or "on_surface" })
+    end
     local countdown = ui.label({ text = left, fontSize = 10,
         color = "on_surface_variant", maxLines = 1 })
-    if value == nil then return countdown end
     return isVertical and ui.column({ gap = 2, align = "center" }, { value, countdown })
         or ui.row({ gap = 6, align = "center" }, { value, countdown })
 end
@@ -342,11 +345,6 @@ local function providerChip(entry, refreshFailed, isVertical)
                     })
                 end
 
-                if visualization == "gauge" and not isVertical then
-                    local shortMetric, weeklyMetric = gaugeMetrics(item.metrics, shownMetric)
-                    local barNode = quotaGauges(shortMetric, weeklyMetric, 22)
-                    if barNode ~= nil then rowChildren[#rowChildren + 1] = barNode end
-                end
                 local value = showValue and not hideExhaustedValue(shownMetric) and ui.label({
                     text = shared.metricText(shownMetric, usageDisplay),
                     color = modelTint, fontWeight = "semibold",
@@ -354,6 +352,11 @@ local function providerChip(entry, refreshFailed, isVertical)
                 }) or nil
                 local reading = withCountdown(value, shownMetric, isVertical)
                 if reading ~= nil then rowChildren[#rowChildren + 1] = reading end
+                if visualization == "gauge" and not isVertical then
+                    local shortMetric, weeklyMetric = gaugeMetrics(item.metrics, shownMetric)
+                    local barNode = quotaGauges(shortMetric, weeklyMetric, 22)
+                    if barNode ~= nil then rowChildren[#rowChildren + 1] = barNode end
+                end
                 if modelGlyph and glyphAfter then rowChildren[#rowChildren + 1] = modelGlyph end
                 if #parts > 0 and #rowChildren > 0 then
                     parts[#parts + 1] = separator(isVertical)
@@ -402,6 +405,7 @@ local function providerChip(entry, refreshFailed, isVertical)
 
     if not glyphAfter then add(glyph) end
     add(name)
+    add(hasSubmodels and valueNode or withCountdown(valueNode, metric, false))
     if visualization == "gauge" and not hasSubmodels then
         local shortMetric, weeklyMetric = gaugeMetrics(entry.metrics, metric)
         local barNode = quotaGauges(shortMetric, weeklyMetric, 32)
@@ -410,7 +414,6 @@ local function providerChip(entry, refreshFailed, isVertical)
         end
         add(barNode)
     end
-    add(hasSubmodels and valueNode or withCountdown(valueNode, metric, false))
     if glyphAfter then add(glyph) end
 
     if extras == "pace" or extras == "both" then
